@@ -14,3 +14,34 @@ if [ ! -f "$CERT_PATH" ] || [ ! -f "$KEY_PATH" ]; then
     -addext "subjectAltName=DNS:localhost,DNS:api-gateway,IP:127.0.0.1" >/dev/null 2>&1
   chmod 600 "$KEY_PATH"
 fi
+
+# When FRONTEND_ENABLED=false (e.g. Render backend behind a Vercel frontend),
+# omit the frontend upstream so nginx never fails DNS resolution for "frontend".
+if [ "${FRONTEND_ENABLED:-true}" = "true" ]; then
+  cat > /etc/nginx/snippets/frontend-upstream.conf <<EOF
+upstream frontend {
+    server ${FRONTEND_HOST:-frontend}:${FRONTEND_PORT:-3000};
+    keepalive 16;
+}
+EOF
+  cat > /etc/nginx/snippets/frontend-locations.conf <<'EOF'
+location /_next/static/ {
+    include /etc/nginx/snippets/proxy-common.conf;
+    add_header Cache-Control "public, max-age=31536000, immutable" always;
+    proxy_pass http://frontend;
+}
+
+location / {
+    include /etc/nginx/snippets/proxy-common.conf;
+    proxy_pass http://frontend;
+}
+EOF
+else
+  : > /etc/nginx/snippets/frontend-upstream.conf
+  cat > /etc/nginx/snippets/frontend-locations.conf <<'EOF'
+location / {
+    default_type application/json;
+    return 200 '{"service":"api-gateway","status":"ok","health":"/api/health"}';
+}
+EOF
+fi

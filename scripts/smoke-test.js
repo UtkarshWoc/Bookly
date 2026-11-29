@@ -68,6 +68,7 @@ async function main() {
   check('GET /auth/me works with httpOnly cookie', (await api('GET', '/auth/me', { headers: { Cookie: cookieHeader } })).body.user.name === 'Alice');
   check('cookie-auth mutation without X-CSRF-Token → 403', (await api('POST', '/bookings', { body: { eventId: '507f1f77bcf86cd799439011', seats: ['A1'] }, headers: { Cookie: cookieHeader } })).status === 403);
   check('bookings without token → 401', (await api('GET', '/bookings')).status === 401);
+  check('availability rejects wildcard glob injection → 400', (await api('GET', '/availability/*')).status === 400);
 
   console.log('\nevent-service');
   const events = await api('GET', '/events?limit=50');

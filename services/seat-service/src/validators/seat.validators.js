@@ -2,10 +2,12 @@ const config = require('../config');
 const GrpcError = require('../utils/GrpcError');
 
 const SEAT_PATTERN = /^[A-Z][1-9][0-9]?$/;
+// Rejects Redis glob metacharacters (*, ?, [, ], :) so SCAN keys cannot escape an event.
+const SAFE_ID_PATTERN = /^[A-Za-z0-9_-]{1,64}$/;
 
-function requireString(value, field) {
-  if (typeof value !== 'string' || value.trim() === '') {
-    throw GrpcError.invalidArgument(`${field} is required`);
+function requireSafeId(value, field) {
+  if (typeof value !== 'string' || !SAFE_ID_PATTERN.test(value.trim())) {
+    throw GrpcError.invalidArgument(`${field} must be 1-64 characters of [A-Za-z0-9_-]`);
   }
   return value.trim();
 }
@@ -25,18 +27,18 @@ function seatList(seatNos) {
 
 function seatRequest(req) {
   return {
-    eventId: requireString(req.eventId, 'event_id'),
+    eventId: requireSafeId(req.eventId, 'event_id'),
     seatNos: seatList(req.seatNos),
-    userId: requireString(req.userId, 'user_id'),
+    userId: requireSafeId(req.userId, 'user_id'),
   };
 }
 
 function confirmRequest(req) {
-  return { ...seatRequest(req), bookingId: requireString(req.bookingId, 'booking_id') };
+  return { ...seatRequest(req), bookingId: requireSafeId(req.bookingId, 'booking_id') };
 }
 
 function seatMapRequest(req) {
-  return { eventId: requireString(req.eventId, 'event_id') };
+  return { eventId: requireSafeId(req.eventId, 'event_id') };
 }
 
 module.exports = { seatRequest, confirmRequest, seatMapRequest };

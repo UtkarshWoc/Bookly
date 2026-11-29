@@ -11,6 +11,19 @@ function required(name) {
   return value;
 }
 
+function resolveRedisUrl(specificVar, db) {
+  if (process.env[specificVar]) return process.env[specificVar];
+  const base = process.env.REDIS_URL;
+  if (!base) throw new Error(`Missing required environment variable: ${specificVar}`);
+  return `${base.replace(/\/\d+$/, '')}/${db}`;
+}
+
+const env = process.env.NODE_ENV || 'development';
+const internalGatewaySecret = process.env.INTERNAL_GATEWAY_SECRET || '';
+if (env === 'production' && internalGatewaySecret.length < 16) {
+  throw new Error('INTERNAL_GATEWAY_SECRET must be at least 16 characters in production');
+}
+
 // The proto is copied to /app/proto in the image; locally it lives at the repo root.
 function resolveProtoPath() {
   const candidates = [
@@ -25,13 +38,14 @@ function resolveProtoPath() {
 
 module.exports = Object.freeze({
   serviceName: 'booking-service',
-  env: process.env.NODE_ENV || 'development',
+  env,
   port: Number(process.env.BOOKING_SERVICE_PORT || 8003),
+  internalGatewaySecret,
   mongo: {
     uri: required('MONGO_URI'),
     dbName: process.env.BOOKING_DB_NAME || 'bookly_bookings',
   },
-  redisUrl: required('BOOKING_REDIS_URL'),
+  redisUrl: resolveRedisUrl('BOOKING_REDIS_URL', 3),
   seatService: {
     address: required('SEAT_SERVICE_ADDR'),
     protoPath: resolveProtoPath(),
@@ -52,5 +66,5 @@ module.exports = Object.freeze({
   bookingEventsChannel: process.env.BOOKING_EVENTS_CHANNEL || 'bookly.bookings',
   bookingEventsStream: process.env.BOOKING_EVENTS_STREAM || 'bookly.bookings.stream',
   bookingEventsRedisUrl:
-    process.env.BOOKING_EVENTS_REDIS_URL || process.env.NOTIFICATION_REDIS_URL || required('BOOKING_REDIS_URL'),
+    process.env.BOOKING_EVENTS_REDIS_URL || process.env.NOTIFICATION_REDIS_URL || resolveRedisUrl('BOOKING_REDIS_URL', 4),
 });

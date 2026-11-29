@@ -206,6 +206,7 @@ async function listForUser(userId) {
 }
 
 async function getAvailability(eventId) {
+  if (!isValidObjectId(eventId)) throw ApiError.badRequest('eventId must be a valid id');
   eventId = String(eventId).toLowerCase();
   const map = await seatClient.getSeatMap({ eventId });
   return {

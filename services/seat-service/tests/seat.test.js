@@ -57,9 +57,10 @@ describe('seat.validators', () => {
     assert.equal(parsed.eventId, 'evt-1');
   });
 
-  it('rejects invalid seat format and missing bookingId on confirm', () => {
+  it('rejects invalid seat format, missing bookingId, and Redis glob wildcards in ids', () => {
     assert.throws(() => seatRequest({ eventId: 'e1', seatNos: ['Z0'], userId: 'u1' }), /Invalid seat/);
     assert.throws(() => confirmRequest({ eventId: 'e1', seatNos: ['A1'], userId: 'u1', bookingId: '' }), /booking_id/);
+    assert.throws(() => seatRequest({ eventId: 'evt*:*', seatNos: ['A1'], userId: 'u1' }), /event_id/);
   });
 });
 

@@ -9,7 +9,7 @@ COPY templates /etc/nginx/templates
 COPY snippets /etc/nginx/snippets
 COPY docker-entrypoint.d /docker-entrypoint.d
 
-RUN chmod +x /docker-entrypoint.d/*.sh && \
+RUN chmod +x /docker-entrypoint.d/*.sh /docker-entrypoint.d/*.envsh && \
     mkdir -p /var/cache/nginx/events /etc/nginx/certs
 
 EXPOSE 80 443 9090

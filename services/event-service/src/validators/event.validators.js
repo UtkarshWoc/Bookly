@@ -15,7 +15,13 @@ const baseEventSchema = z.object({
   startsAt: z.coerce.date(),
   price: z.coerce.number().min(0).max(1_000_000),
   currency: z.string().trim().length(3).toUpperCase().default('INR'),
-  imageUrl: z.string().trim().url().or(z.literal('')).default(''),
+  imageUrl: z
+    .string()
+    .trim()
+    .url()
+    .refine((u) => /^https?:\/\//i.test(u), 'Image URL must use http or https')
+    .or(z.literal(''))
+    .default(''),
   layout: layoutSchema,
 });
 
@@ -32,7 +38,7 @@ const listEventsQuery = z.object({
   category: z.enum(CATEGORIES).optional(),
   city: z.string().trim().max(60).optional(),
   upcoming: z.enum(['true', 'false']).default('true'),
-  page: z.coerce.number().int().min(1).default(1),
+  page: z.coerce.number().int().min(1).max(1000).default(1),
   limit: z.coerce.number().int().min(1).max(50).default(12),
 });
 

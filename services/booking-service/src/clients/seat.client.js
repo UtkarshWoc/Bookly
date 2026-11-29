@@ -27,7 +27,9 @@ const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
 function callOnce(method, request) {
   return new Promise((resolve, reject) => {
     const deadline = new Date(Date.now() + deadlineMs);
-    client[method](request, { deadline }, (err, response) => (err ? reject(err) : resolve(response)));
+    const metadata = new grpc.Metadata();
+    if (config.internalGatewaySecret) metadata.set('x-internal-secret', config.internalGatewaySecret);
+    client[method](request, metadata, { deadline }, (err, response) => (err ? reject(err) : resolve(response)));
   });
 }
 

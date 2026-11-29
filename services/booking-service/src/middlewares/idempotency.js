@@ -46,7 +46,12 @@ function idempotency(req, res, next) {
     );
 
     if (!claimed) {
-      const record = JSON.parse((await redis.get(redisKey)) || 'null');
+      let record = null;
+      try {
+        record = JSON.parse((await redis.get(redisKey)) || 'null');
+      } catch {
+        record = null;
+      }
       if (!record) return next(ApiError.conflict('Idempotency key expired mid-flight, please retry'));
       if (record.fingerprint !== fingerprint) {
         return next(new ApiError(422, 'Idempotency-Key was already used with a different request body'));

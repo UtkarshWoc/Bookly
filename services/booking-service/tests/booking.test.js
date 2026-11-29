@@ -55,6 +55,7 @@ require.cache[require.resolve('../src/config/eventRedis')] = {
 };
 
 const idempotency = require('../src/middlewares/idempotency');
+const requireUser = require('../src/middlewares/requireUser');
 const bookingService = require('../src/services/booking.service');
 const Booking = require('../src/models/booking.model');
 const seatClient = require('../src/clients/seat.client');
@@ -214,7 +215,8 @@ describe('booking.service', () => {
     assert.equal(published[0].msg.type, 'booking.failed');
   });
 
-  it('returns maxSeatsPerBooking in getAvailability', async (t) => {
+  it('returns maxSeatsPerBooking in getAvailability and rejects glob/invalid eventId', async (t) => {
+    await assert.rejects(() => bookingService.getAvailability('*'), { status: 400 });
     t.mock.method(seatClient, 'getSeatMap', async () => ({
       lockedSeats: ['A1'],
       bookedSeats: ['B1'],
@@ -239,5 +241,19 @@ describe('booking.service', () => {
       () => bookingService.createHold('u1', { eventId: EVENT_ID, seats: ['A1'] }),
       { status: 400, message: 'This event has already started' },
     );
+  });
+
+  it('requires X-Internal-Secret in requireUser when configured', () => {
+    const config = require('../src/config');
+    const fakeReq = (headers) => ({ get: (h) => headers[h.toLowerCase()] });
+    let err = null;
+    requireUser(fakeReq({ 'x-user-id': 'u1' }), {}, (e) => {
+      err = e;
+    });
+    if (config.internalGatewaySecret) {
+      assert.equal(err.status, 401);
+    } else {
+      assert.equal(err, undefined);
+    }
   });
 });

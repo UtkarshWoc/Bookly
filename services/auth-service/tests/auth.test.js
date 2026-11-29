@@ -13,9 +13,24 @@ const fakeRedis = {
   async exists(key) {
     return store.has(key) ? 1 : 0;
   },
+  async get(key) {
+    return store.get(key) ?? null;
+  },
   async set(key, value) {
     store.set(key, value);
     return 'OK';
+  },
+  async incr(key) {
+    const next = Number(store.get(key) || 0) + 1;
+    store.set(key, String(next));
+    return next;
+  },
+  async expire() {
+    return 1;
+  },
+  async del(key) {
+    store.delete(key);
+    return 1;
   },
 };
 require.cache[require.resolve('../src/config/redis')] = {
@@ -109,11 +124,18 @@ describe('auth.service', () => {
     assert.ok(result.token);
   });
 
-  it('rejects unknown email login with 401 using timing-equalizer hash', async (t) => {
+  it('rejects unknown email login with 401 and locks out after max failures', async (t) => {
+    store.clear();
     t.mock.method(User, 'findOne', () => ({ select: async () => null }));
+    for (let i = 0; i < 10; i += 1) {
+      await assert.rejects(
+        () => authService.login({ email: 'nobody@test.dev', password: 'password123' }),
+        { status: 401, message: 'Invalid email or password' },
+      );
+    }
     await assert.rejects(
       () => authService.login({ email: 'nobody@test.dev', password: 'password123' }),
-      { status: 401, message: 'Invalid email or password' },
+      { status: 429 },
     );
   });
 });

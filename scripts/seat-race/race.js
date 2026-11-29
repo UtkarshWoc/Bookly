@@ -8,10 +8,23 @@
  *
  * Usage: node race.js [concurrency=50] [seat=Z9]
  */
+const fs = require('fs');
 const path = require('path');
 const grpc = require('@grpc/grpc-js');
 const protoLoader = require('@grpc/proto-loader');
 
+function readInternalSecret() {
+  if (process.env.INTERNAL_GATEWAY_SECRET) return process.env.INTERNAL_GATEWAY_SECRET;
+  try {
+    const envText = fs.readFileSync(path.resolve(__dirname, '../../.env'), 'utf8');
+    const match = /^INTERNAL_GATEWAY_SECRET=(.*)$/m.exec(envText);
+    return match ? match[1].trim() : '';
+  } catch {
+    return '';
+  }
+}
+
+const INTERNAL_SECRET = readInternalSecret();
 const CONCURRENCY = Number(process.argv[2] || 50);
 const SEAT = process.argv[3] || 'Z9';
 const ADDRESS = process.env.SEAT_GRPC_ADDR || `${process.env.GRPC_GATEWAY_HOST || '127.0.0.1'}:${process.env.GRPC_GATEWAY_PORT || 9090}`;
@@ -26,7 +39,9 @@ const client = new SeatService(ADDRESS, grpc.credentials.createInsecure());
 
 const call = (method, request) =>
   new Promise((resolve, reject) => {
-    client[method](request, { deadline: new Date(Date.now() + 5000) }, (err, res) => (err ? reject(err) : resolve(res)));
+    const metadata = new grpc.Metadata();
+    if (INTERNAL_SECRET) metadata.set('x-internal-secret', INTERNAL_SECRET);
+    client[method](request, metadata, { deadline: new Date(Date.now() + 5000) }, (err, res) => (err ? reject(err) : resolve(res)));
   });
 
 async function main() {

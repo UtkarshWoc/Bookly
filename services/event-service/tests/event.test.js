@@ -55,6 +55,21 @@ describe('event.validators', () => {
     assert.equal(empty.success, false);
   });
 
+  it('rejects javascript: and data: imageUrl values and allows https URLs', () => {
+    const base = {
+      title: 'Safe Show',
+      category: 'Concert',
+      venue: 'Arena',
+      city: 'Delhi',
+      startsAt: new Date(Date.now() + 3600_000).toISOString(),
+      price: 500,
+      layout: { rows: 5, seatsPerRow: 10 },
+    };
+    assert.equal(createEventSchema.safeParse({ ...base, imageUrl: 'javascript:alert(1)' }).success, false);
+    assert.equal(createEventSchema.safeParse({ ...base, imageUrl: 'data:text/html,<script>' }).success, false);
+    assert.equal(createEventSchema.safeParse({ ...base, imageUrl: 'https://cdn.example.com/poster.jpg' }).success, true);
+  });
+
   it('defaults query pagination and upcoming filter', () => {
     const q = listEventsQuery.parse({});
     assert.equal(q.upcoming, 'true');
