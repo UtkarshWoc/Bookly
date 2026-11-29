@@ -1,0 +1,219 @@
+# Render Blueprint for Bookly backend microservices + nginx API gateway + managed Redis.
+# Deploy the Next.js frontend (`frontend/`) on Vercel with API_GATEWAY_URL pointing at
+# the deployed `bookly-api-gateway` URL.
+# External MongoDB: supply your MongoDB Atlas connection string via MONGO_URI.
+
+services:
+  - type: keyvalue
+    name: bookly-redis
+    plan: starter
+    maxmemoryPolicy: noeviction
+    ipAllowList: []
+
+  - type: pserv
+    name: bookly-auth-service
+    runtime: docker
+    dockerfilePath: ./services/auth-service/Dockerfile
+    dockerContext: ./services/auth-service
+    plan: starter
+    envVars:
+      - key: NODE_ENV
+        value: production
+      - key: PORT
+        value: "8001"
+      - key: AUTH_SERVICE_PORT
+        value: "8001"
+      - key: AUTH_DB_NAME
+        value: bookly_auth
+      - key: MONGO_URI
+        sync: false
+      - key: REDIS_URL
+        fromService:
+          type: keyvalue
+          name: bookly-redis
+          property: connectionString
+      - key: JWT_SECRET
+        generateValue: true
+      - key: JWT_EXPIRES_IN
+        value: 1h
+      - key: BCRYPT_ROUNDS
+        value: "10"
+      - key: COOKIE_SAME_SITE
+        value: lax
+      - key: REQUIRE_STRONG_ADMIN_PASSWORD
+        value: "true"
+      - key: ADMIN_NAME
+        value: Bookly Admin
+      - key: ADMIN_EMAIL
+        value: admin@bookly.dev
+      - key: ADMIN_PASSWORD
+        sync: false
+
+  - type: pserv
+    name: bookly-event-service
+    runtime: docker
+    dockerfilePath: ./services/event-service/Dockerfile
+    dockerContext: ./services/event-service
+    plan: starter
+    envVars:
+      - key: NODE_ENV
+        value: production
+      - key: PORT
+        value: "8002"
+      - key: EVENT_SERVICE_PORT
+        value: "8002"
+      - key: EVENT_DB_NAME
+        value: bookly_events
+      - key: MONGO_URI
+        sync: false
+      - key: REDIS_URL
+        fromService:
+          type: keyvalue
+          name: bookly-redis
+          property: connectionString
+      - key: EVENT_CACHE_TTL_SECONDS
+        value: "60"
+      - key: SEED_EVENTS
+        value: "true"
+      - key: INTERNAL_GATEWAY_SECRET
+        sync: false
+
+  - type: pserv
+    name: bookly-seat-service
+    runtime: docker
+    dockerfilePath: ./services/seat-service/Dockerfile.render
+    dockerContext: .
+    plan: starter
+    envVars:
+      - key: NODE_ENV
+        value: production
+      - key: PORT
+        value: "50051"
+      - key: SEAT_SERVICE_PORT
+        value: "50051"
+      - key: SEAT_DB_NAME
+        value: bookly_seats
+      - key: REDIS_URL
+        fromService:
+          type: keyvalue
+          name: bookly-redis
+          property: connectionString
+      - key: MONGO_URI
+        sync: false
+      - key: SEAT_LOCK_TTL_SECONDS
+        value: "300"
+      - key: INTERNAL_GATEWAY_SECRET
+        sync: false
+
+  - type: pserv
+    name: bookly-booking-service
+    runtime: docker
+    dockerfilePath: ./services/booking-service/Dockerfile.render
+    dockerContext: .
+    plan: starter
+    envVars:
+      - key: NODE_ENV
+        value: production
+      - key: PORT
+        value: "8003"
+      - key: BOOKING_SERVICE_PORT
+        value: "8003"
+      - key: BOOKING_DB_NAME
+        value: bookly_bookings
+      - key: MONGO_URI
+        sync: false
+      - key: REDIS_URL
+        fromService:
+          type: keyvalue
+          name: bookly-redis
+          property: connectionString
+      - key: SEAT_SERVICE_ADDR
+        fromService:
+          type: pserv
+          name: bookly-seat-service
+          property: hostport
+      - key: EVENT_SERVICE_URL
+        value: http://bookly-event-service:8002
+      - key: BOOKING_EVENTS_STREAM
+        value: bookly.bookings.stream
+      - key: INTERNAL_GATEWAY_SECRET
+        sync: false
+
+  - type: pserv
+    name: bookly-notification-service
+    runtime: docker
+    dockerfilePath: ./services/notification-service/Dockerfile
+    dockerContext: ./services/notification-service
+    plan: starter
+    envVars:
+      - key: NODE_ENV
+        value: production
+      - key: PORT
+        value: "8004"
+      - key: NOTIFICATION_SERVICE_PORT
+        value: "8004"
+      - key: NOTIFICATION_DB_NAME
+        value: bookly_notifications
+      - key: MONGO_URI
+        sync: false
+      - key: REDIS_URL
+        fromService:
+          type: keyvalue
+          name: bookly-redis
+          property: connectionString
+      - key: BOOKING_EVENTS_STREAM
+        value: bookly.bookings.stream
+      - key: NOTIFICATION_CONSUMER_GROUP
+        value: notification-workers
+      - key: INTERNAL_GATEWAY_SECRET
+        sync: false
+
+  - type: web
+    name: bookly-api-gateway
+    runtime: docker
+    dockerfilePath: ./api-gateway/Dockerfile
+    dockerContext: ./api-gateway
+    plan: starter
+    healthCheckPath: /api/health
+    envVars:
+      - key: FRONTEND_ENABLED
+        value: "false"
+      - key: AUTH_SERVICE_HOST
+        fromService:
+          type: pserv
+          name: bookly-auth-service
+          property: host
+      - key: AUTH_SERVICE_PORT
+        value: "8001"
+      - key: EVENT_SERVICE_HOST
+        fromService:
+          type: pserv
+          name: bookly-event-service
+          property: host
+      - key: EVENT_SERVICE_PORT
+        value: "8002"
+      - key: BOOKING_SERVICE_HOST
+        fromService:
+          type: pserv
+          name: bookly-booking-service
+          property: host
+      - key: BOOKING_SERVICE_PORT
+        value: "8003"
+      - key: NOTIFICATION_SERVICE_HOST
+        fromService:
+          type: pserv
+          name: bookly-notification-service
+          property: host
+      - key: NOTIFICATION_SERVICE_PORT
+        value: "8004"
+      - key: SEAT_SERVICE_HOST
+        fromService:
+          type: pserv
+          name: bookly-seat-service
+          property: host
+      - key: SEAT_SERVICE_PORT
+        value: "50051"
+      - key: INTERNAL_GATEWAY_SECRET
+        sync: false
+      - key: CORS_ORIGIN
+        sync: false

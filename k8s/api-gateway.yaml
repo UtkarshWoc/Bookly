@@ -25,6 +25,8 @@ spec:
           envFrom:
             - configMapRef:
                 name: bookly-config
+            - secretRef:
+                name: bookly-secrets
           readinessProbe:
             httpGet:
               path: /api/health

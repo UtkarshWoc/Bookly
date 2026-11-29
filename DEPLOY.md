@@ -188,6 +188,35 @@ Ready-to-apply Kustomize manifests live in [`k8s/`](k8s/README.md) (`namespace`,
 kubectl apply -k k8s/
 ```
 
+---
+
+## 7. Deploying on Vercel (Frontend) + Render (Backend)
+
+Bookly ships with [`render.yaml`](render.yaml) for all backend services and [`frontend/vercel.json`](frontend/vercel.json) + [`frontend/next.config.mjs`](frontend/next.config.mjs) for Next.js on Vercel.
+
+### Step 1: Provision MongoDB Atlas
+Create a free or dedicated MongoDB Atlas cluster, allow connections from Render's egress IPs (or VPC peering on paid tiers), and copy the `MONGO_URI` connection string (do not include a database path; each service picks its own `*_DB_NAME` logical database).
+
+### Step 2: Deploy Backend on Render (`render.yaml`)
+1. Connect your GitHub repository in Render → **New → Blueprint** and select `render.yaml`.
+2. Render creates:
+   - `bookly-redis` (managed Redis Key Value store with `noeviction`)
+   - Private Services (`pserv`): `bookly-auth-service`, `bookly-event-service`, `bookly-seat-service` (gRPC), `bookly-booking-service`, `bookly-notification-service`
+   - Public Web Service (`web`): `bookly-api-gateway` (`FRONTEND_ENABLED=false`)
+3. Set the prompted secret environment variables identically where shared:
+   - `MONGO_URI`: your MongoDB Atlas URI (on all 5 backend services)
+   - `ADMIN_PASSWORD`: a strong admin password (must **not** be `Admin@12345` because `REQUIRE_STRONG_ADMIN_PASSWORD=true`)
+   - `INTERNAL_GATEWAY_SECRET`: one shared random 32+ char hex secret set identically on `bookly-api-gateway`, `bookly-event-service`, `bookly-seat-service`, `bookly-booking-service`, and `bookly-notification-service`
+   - `CORS_ORIGIN`: leave empty when using Vercel's same-origin `/api/*` proxy (recommended), or set to your exact `https://<app>.vercel.app` URL.
+4. Once `bookly-api-gateway` is live, copy its public `https://<gateway>.onrender.com` URL and verify `GET https://<gateway>.onrender.com/api/health` returns `200`.
+
+### Step 3: Deploy Frontend on Vercel
+1. Import the repository in Vercel and set **Root Directory** to `frontend`.
+2. Add environment variables in Vercel Project Settings:
+   - `API_GATEWAY_URL`: `https://<your-render-gateway>.onrender.com` (no trailing slash needed)
+   - `NEXT_PUBLIC_API_URL`: `/api`
+3. Deploy. Vercel proxies `/api/*` through Next.js `rewrites()` to Render's gateway so `httpOnly` `bookly_token` and `bookly_csrf` cookies remain **first-party same-origin** with `Secure; SameSite=Lax`.
+
 ### Disabling the Dev gRPC Proxy
 The gRPC loopback proxy (`9090`) is intended for local race tests and debugging with `grpcurl`. In production:
 - In `docker-compose.yml`, remove or comment out:

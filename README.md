@@ -513,7 +513,7 @@ The gateway's features (`auth_request`, caching, rate limits) only exist in ngin
 
 ## Deployment
 
-For a production deployment checklist and runbook, see [`DEPLOY.md`](DEPLOY.md). Kubernetes manifests live in [`k8s/`](k8s/README.md) (`kubectl apply -k k8s/`).
+For a production deployment checklist and runbook (including **Vercel + Render** via [`render.yaml`](render.yaml) and [`frontend/vercel.json`](frontend/vercel.json)), see [`DEPLOY.md`](DEPLOY.md). Kubernetes manifests live in [`k8s/`](k8s/README.md) (`kubectl apply -k k8s/`).
 
 ### Production prerequisites
 
