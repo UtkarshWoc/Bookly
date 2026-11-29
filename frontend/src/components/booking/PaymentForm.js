@@ -1,6 +1,7 @@
 'use client';
 
 import { useState } from 'react';
+import { CreditCard, LockSimple } from '@phosphor-icons/react';
 import Button from '@/components/ui/Button';
 import Field, { fieldErrors } from '@/components/ui/Field';
 import { formatMoney } from '@/lib/format';
@@ -31,31 +32,76 @@ export default function PaymentForm({ amount, currency, onPay, paying, disabled 
 
   return (
     <form onSubmit={submit} noValidate className="flex flex-col gap-4">
-      <Field label="Name on card" autoComplete="cc-name" value={form.cardHolder} onChange={set('cardHolder')} error={errors.cardHolder} required />
+      <Field
+        label="Name on card"
+        name="cardHolder"
+        placeholder="Alex Rivera…"
+        autoComplete="cc-name"
+        value={form.cardHolder}
+        onChange={set('cardHolder')}
+        error={errors.cardHolder}
+        required
+      />
       <Field
         label="Card number"
+        name="cardNumber"
         inputMode="numeric"
         autoComplete="cc-number"
-        placeholder="1234 5678 9012 3456"
+        spellCheck={false}
+        placeholder="1234 5678 9012 3456…"
         value={form.cardNumber}
         onChange={set('cardNumber', formatCardNumber)}
         error={errors.cardNumber}
         required
       />
       <div className="grid grid-cols-2 gap-4">
-        <Field label="Expiry" placeholder="MM/YY" inputMode="numeric" autoComplete="cc-exp" value={form.expiry} onChange={set('expiry', formatExpiry)} error={errors.expiry} required />
-        <Field label="CVC" inputMode="numeric" autoComplete="cc-csc" maxLength={4} value={form.cvc} onChange={set('cvc', (v) => v.replace(/\D/g, ''))} error={errors.cvc} required />
+        <Field
+          label="Expiry"
+          name="expiry"
+          placeholder="MM/YY"
+          inputMode="numeric"
+          autoComplete="cc-exp"
+          spellCheck={false}
+          value={form.expiry}
+          onChange={set('expiry', formatExpiry)}
+          error={errors.expiry}
+          required
+        />
+        <Field
+          label="CVC"
+          name="cvc"
+          placeholder="123"
+          inputMode="numeric"
+          autoComplete="cc-csc"
+          spellCheck={false}
+          maxLength={4}
+          value={form.cvc}
+          onChange={set('cvc', (v) => v.replace(/\D/g, ''))}
+          error={errors.cvc}
+          required
+        />
       </div>
 
-      <div className="rounded-xl border border-dashed border-line px-4 py-3 text-sm">
-        <p className="font-semibold">This is a demo — use a test card</p>
+      <div className="rounded-xl border border-dashed border-line bg-paper/50 px-4 py-3 text-sm">
+        <p className="inline-flex items-center gap-1.5 font-semibold text-ink">
+          <CreditCard size={15} weight="duotone" className="text-marigold-deep" aria-hidden="true" />
+          <span>Demo mode: pick a test card</span>
+        </p>
         <ul className="mt-2 flex flex-col gap-1.5">
           {TEST_CARDS.map((card) => (
             <li key={card.number} className="flex items-center justify-between gap-3">
               <button
                 type="button"
-                className="font-semibold text-teal tabular-nums hover:underline"
-                onClick={() => setForm((f) => ({ ...f, cardNumber: card.number, expiry: f.expiry || '12/30', cvc: f.cvc || '123', cardHolder: f.cardHolder || 'Demo Customer' }))}
+                className="font-semibold text-teal tabular-nums hover:underline focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-marigold"
+                onClick={() =>
+                  setForm((f) => ({
+                    ...f,
+                    cardNumber: card.number,
+                    expiry: f.expiry || '12/30',
+                    cvc: f.cvc || '123',
+                    cardHolder: f.cardHolder || 'Demo Customer',
+                  }))
+                }
               >
                 {card.number}
               </button>
@@ -65,8 +111,9 @@ export default function PaymentForm({ amount, currency, onPay, paying, disabled 
         </ul>
       </div>
 
-      <Button type="submit" variant="accent" size="lg" loading={paying} disabled={disabled} className="w-full">
-        {disabled ? 'Hold expired' : `Pay ${formatMoney(amount, currency)}`}
+      <Button type="submit" variant="accent" size="lg" loading={paying} disabled={disabled} className="w-full tabular-nums">
+        <LockSimple size={16} weight="bold" aria-hidden="true" />
+        <span>{disabled ? 'Hold expired' : `Pay ${formatMoney(amount, currency)}`}</span>
       </Button>
     </form>
   );

@@ -61,22 +61,22 @@ export default function EventForm({ event, categories, onSubmit, onCancel, savin
           {error.message}
         </p>
       )}
-      <Field label="Title" value={form.title} onChange={set('title')} error={errors.title} required />
-      <Field label="Description" as="textarea" rows={3} value={form.description} onChange={set('description')} error={errors.description} />
+      <Field label="Title" name="title" placeholder="Indie Folk Night…" value={form.title} onChange={set('title')} error={errors.title} required />
+      <Field label="Description" name="description" as="textarea" rows={3} placeholder="Details about the lineup, doors open time…" value={form.description} onChange={set('description')} error={errors.description} />
       <div className="grid gap-4 sm:grid-cols-2">
-        <Field label="Category" as="select" value={form.category} onChange={set('category')} error={errors.category}>
+        <Field label="Category" name="category" as="select" value={form.category} onChange={set('category')} error={errors.category}>
           {categories.map((c) => (
             <option key={c}>{c}</option>
           ))}
         </Field>
-        <Field label="Starts at" type="datetime-local" value={form.startsAt} onChange={set('startsAt')} error={errors.startsAt} required />
-        <Field label="Venue" value={form.venue} onChange={set('venue')} error={errors.venue} required />
-        <Field label="City" value={form.city} onChange={set('city')} error={errors.city} required />
-        <Field label="Price per seat" type="number" min="0" value={form.price} onChange={set('price')} error={errors.price} required />
-        <Field label="Currency" value={form.currency} maxLength={3} onChange={set('currency')} error={errors.currency} />
-        <Field label="Image URL" type="url" placeholder="https://…" value={form.imageUrl} onChange={set('imageUrl')} error={errors.imageUrl} hint="Optional cover image URL" />
-        <Field label="Rows" type="number" min="1" max="26" value={form.rows} onChange={set('rows')} error={errors['layout.rows']} hint="1–26, lettered A–Z" />
-        <Field label="Seats per row" type="number" min="1" max="40" value={form.seatsPerRow} onChange={set('seatsPerRow')} error={errors['layout.seatsPerRow']} hint="1–40" />
+        <Field label="Starts at" name="startsAt" type="datetime-local" value={form.startsAt} onChange={set('startsAt')} error={errors.startsAt} required />
+        <Field label="Venue" name="venue" placeholder="Blue Note Hall…" value={form.venue} onChange={set('venue')} error={errors.venue} required />
+        <Field label="City" name="city" placeholder="Mumbai…" value={form.city} onChange={set('city')} error={errors.city} required />
+        <Field label="Price per seat" name="price" type="number" min="0" value={form.price} onChange={set('price')} error={errors.price} required />
+        <Field label="Currency" name="currency" spellCheck={false} value={form.currency} maxLength={3} onChange={set('currency')} error={errors.currency} />
+        <Field label="Image URL" name="imageUrl" type="url" spellCheck={false} placeholder="https://…" value={form.imageUrl} onChange={set('imageUrl')} error={errors.imageUrl} hint="Optional cover image URL" />
+        <Field label="Rows" name="rows" type="number" min="1" max="26" value={form.rows} onChange={set('rows')} error={errors['layout.rows']} hint="1–26, lettered A–Z" />
+        <Field label="Seats per row" name="seatsPerRow" type="number" min="1" max="40" value={form.seatsPerRow} onChange={set('seatsPerRow')} error={errors['layout.seatsPerRow']} hint="1–40" />
       </div>
       <div className="mt-2 flex gap-3">
         <Button type="submit" loading={saving}>

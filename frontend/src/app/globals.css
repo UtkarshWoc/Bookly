@@ -2,17 +2,17 @@
 
 /* ------------------------------------------------------------------
    Bookly design tokens — "box office": ticket paper, navy ink,
-   marigold for anything you are holding, teal for what is open.
+   marigold for active holds, teal for available seats.
    ------------------------------------------------------------------ */
 @theme {
   --color-paper: #eef0f6;
   --color-card: #ffffff;
   --color-ink: #16213e;
-  --color-ink-soft: #5e6787;
+  --color-ink-soft: #545d7b;
   --color-line: #d5d9e6;
   --color-marigold: #e8a23a;
   --color-marigold-soft: #fbebd0;
-  --color-marigold-deep: #9a5f0c;
+  --color-marigold-deep: #8f5708;
   --color-teal: #18806f;
   --color-teal-soft: #d5eee9;
   --color-rose: #c8423b;
@@ -26,12 +26,25 @@
 html {
   background: var(--color-paper);
   color: var(--color-ink);
+  scroll-behavior: smooth;
   -webkit-font-smoothing: antialiased;
+  -webkit-tap-highlight-color: rgba(232, 162, 58, 0.22);
 }
 
 body {
   font-family: var(--font-sans);
   line-height: 1.55;
+  background-image: radial-gradient(circle at 82% -8%, rgba(232, 162, 58, 0.09), transparent 42%),
+    radial-gradient(circle at 12% 24%, rgba(24, 128, 111, 0.05), transparent 36%);
+  background-attachment: fixed;
+}
+
+h1, h2, h3, [id] {
+  scroll-margin-top: 5.5rem;
+}
+
+button, a, [role="button"], select, input {
+  touch-action: manipulation;
 }
 
 :focus-visible {
@@ -95,17 +108,33 @@ body {
     background: repeating-linear-gradient(135deg, var(--color-marigold-soft) 0 4px, #fff 4px 8px);
     border-color: var(--color-marigold);
   }
+
+  .skeleton-shimmer {
+    background: linear-gradient(90deg, #e5e8f1 25%, #f3f4f9 50%, #e5e8f1 75%);
+    background-size: 200% 100%;
+    animation: bookly-shimmer 1.5s infinite linear;
+  }
 }
 
 .hold-bar {
-  transition: width 1s linear;
+  transform-origin: left center;
+  transition: transform 1s linear;
+}
+
+@keyframes bookly-shimmer {
+  0% { background-position: 200% 0; }
+  100% { background-position: -200% 0; }
 }
 
 @media (prefers-reduced-motion: reduce) {
+  html {
+    scroll-behavior: auto;
+  }
   *,
   *::before,
   *::after {
     animation-duration: 0.01ms !important;
+    animation-iteration-count: 1 !important;
     transition-duration: 0.01ms !important;
   }
 }

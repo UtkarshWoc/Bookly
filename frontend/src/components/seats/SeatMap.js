@@ -1,10 +1,12 @@
 'use client';
 
 import { useEffect, useRef, useState } from 'react';
+import { motion } from 'motion/react';
 import { buildSeatGrid } from '@/lib/seats';
+import { SPRING_SNAPPY } from '@/components/motion/MotionPrimitives';
 
 const SEAT_BASE =
-  'relative grid size-7 shrink-0 place-items-center rounded-t-[9px] rounded-b-[4px] border text-[10px] font-semibold transition-colors sm:size-8';
+  'relative grid size-7 shrink-0 place-items-center rounded-t-[9px] rounded-b-[4px] border text-[10px] font-semibold tabular-nums transition-colors duration-150 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-marigold sm:size-8';
 
 function seatState(seat, { selected, locked, booked }) {
   if (selected.has(seat)) return 'selected';
@@ -14,8 +16,8 @@ function seatState(seat, { selected, locked, booked }) {
 }
 
 const STATE_CLASSES = {
-  open: 'border-teal/50 bg-card text-teal hover:bg-teal-soft',
-  selected: 'border-marigold bg-marigold text-ink',
+  open: 'border-teal/50 bg-card text-teal hover:border-teal hover:bg-teal-soft',
+  selected: 'border-marigold bg-marigold text-ink shadow-[0_3px_10px_-3px_rgba(22,33,62,0.35)]',
   held: 'seat-held cursor-not-allowed text-transparent',
   booked: 'cursor-not-allowed border-sold bg-sold text-transparent',
 };
@@ -48,9 +50,14 @@ export default function SeatMap({ layout, lockedSeats = [], bookedSeats = [], se
       {overflowing && <p className="mb-3 text-center text-sm text-ink-soft">Swipe sideways to see the whole row.</p>}
       <div ref={scrollerRef} className="overflow-x-auto pb-2">
         <div className="mx-auto w-max px-2">
-          <svg viewBox="0 0 400 46" className="mx-auto mb-6 w-full max-w-md" aria-hidden>
+          <svg viewBox="0 0 400 48" className="mx-auto mb-6 w-full max-w-md" aria-hidden="true">
             <path d="M10 40 Q200 -8 390 40" fill="none" stroke="currentColor" strokeWidth="3" className="text-ink" />
-            <text x="200" y="40" textAnchor="middle" className="fill-ink-soft text-[13px]">
+            <text
+              x="200"
+              y="42"
+              textAnchor="middle"
+              className="fill-ink-soft text-[11px] font-semibold tracking-[0.18em] uppercase"
+            >
               Stage
             </text>
           </svg>
@@ -58,28 +65,33 @@ export default function SeatMap({ layout, lockedSeats = [], bookedSeats = [], se
           <div role="grid" aria-label="Seat map" className="flex flex-col gap-1.5">
             {grid.map(({ row, seats }) => (
               <div role="row" key={row} className="flex items-center gap-1.5">
-                <span className="w-5 text-center text-xs font-semibold text-ink-soft" aria-hidden>
+                <span className="w-5 text-center text-xs font-semibold text-ink-soft" aria-hidden="true">
                   {row}
                 </span>
                 {seats.map((seat, i) => {
                   const state = seatState(seat, { selected, locked, booked });
                   const unavailable = state === 'held' || state === 'booked';
+                  const interactive = !disabled && !unavailable;
                   return (
                     <span role="gridcell" key={seat} className={`flex ${i + 1 === aisleAfter ? 'mr-5' : ''}`}>
-                      <button
+                      <motion.button
                         type="button"
                         className={`${SEAT_BASE} ${STATE_CLASSES[state]}`}
                         aria-label={`Row ${row}, seat ${seat.slice(1)}, ${STATE_LABELS[state]}`}
                         aria-pressed={state === 'selected'}
-                        disabled={disabled || unavailable}
+                        disabled={!interactive}
+                        whileTap={interactive ? { scale: 0.88 } : undefined}
+                        whileHover={state === 'open' && interactive ? { y: -1.5 } : undefined}
+                        animate={state === 'selected' ? { scale: 1.04 } : { scale: 1 }}
+                        transition={SPRING_SNAPPY}
                         onClick={() => onToggle(seat)}
                       >
                         {seat.slice(1)}
-                      </button>
+                      </motion.button>
                     </span>
                   );
                 })}
-                <span className="w-5 text-center text-xs font-semibold text-ink-soft" aria-hidden>
+                <span className="w-5 text-center text-xs font-semibold text-ink-soft" aria-hidden="true">
                   {row}
                 </span>
               </div>
@@ -96,7 +108,7 @@ export default function SeatMap({ layout, lockedSeats = [], bookedSeats = [], se
           ['booked', 'Sold'],
         ].map(([state, label]) => (
           <li key={state} className="flex items-center gap-2">
-            <span className={`${SEAT_BASE} !size-4 ${STATE_CLASSES[state]}`} aria-hidden />
+            <span className={`${SEAT_BASE} !size-4 ${STATE_CLASSES[state]}`} aria-hidden="true" />
             {label}
           </li>
         ))}

@@ -3,6 +3,7 @@
 import Link from 'next/link';
 import { useParams } from 'next/navigation';
 import { useCallback, useEffect, useState } from 'react';
+import { ArrowLeft, CheckCircle } from '@phosphor-icons/react';
 import { bookingsApi } from '@/lib/api/bookings.api';
 import { newIdempotencyKey } from '@/lib/api/client';
 import { formatDateTime, formatMoney } from '@/lib/format';
@@ -13,11 +14,12 @@ import PaymentForm from '@/components/booking/PaymentForm';
 import TicketCard from '@/components/booking/TicketCard';
 import Button, { ButtonLink } from '@/components/ui/Button';
 import StatusPill from '@/components/ui/StatusPill';
-import { ErrorNotice, Spinner } from '@/components/ui/States';
+import { BookingsSkeleton, ErrorNotice } from '@/components/ui/States';
+import { FadeIn } from '@/components/motion/MotionPrimitives';
 
 const OUTCOME_COPY = {
   FAILED: { title: 'Payment didn’t go through', body: 'Your seats were released so others can book them. You can pick seats again and retry.' },
-  EXPIRED: { title: 'Your hold ran out', body: 'Seats are held for 5 minutes. They’re back on sale now — pick them again if they’re still free.' },
+  EXPIRED: { title: 'Your hold ran out', body: 'Seats are held for 5 minutes. They’re back on sale now. Pick them again if they’re still free.' },
   CANCELLED: { title: 'You released these seats', body: 'Nothing was charged. The seats are back on sale.' },
 };
 
@@ -94,27 +96,33 @@ export default function BookingPage() {
     }
   };
 
-  if (!allowed) return <Spinner />;
+  if (!allowed) return <BookingsSkeleton />;
   if (loadError) return <ErrorNotice error={loadError} />;
-  if (!booking) return <Spinner label="Loading your booking" />;
+  if (!booking) return <BookingsSkeleton />;
 
   if (booking.status === 'CONFIRMED') {
     return (
-      <div className="py-6">
-        <div className="mb-10 text-center">
-          <h1 className="font-display text-4xl font-extrabold tracking-tight sm:text-5xl">You’re in.</h1>
-          <p className="mt-3 text-ink-soft">Show this ticket at the door. We’ve also added it to My tickets.</p>
+      <FadeIn>
+        <div className="py-6">
+          <div className="mb-10 text-center">
+            <span className="inline-flex items-center gap-1.5 rounded-full bg-teal-soft px-3.5 py-1 text-xs font-semibold uppercase tracking-[0.12em] text-teal">
+              <CheckCircle size={15} weight="duotone" aria-hidden="true" />
+              Booking confirmed
+            </span>
+            <h1 className="mt-4 font-display text-4xl font-extrabold tracking-tight sm:text-5xl">You’re in.</h1>
+            <p className="mt-3 text-ink-soft">Show this ticket at the door. We’ve also added it to My tickets.</p>
+          </div>
+          <TicketCard booking={booking} />
+          <div className="mt-10 flex flex-wrap justify-center gap-3">
+            <ButtonLink href="/bookings" variant="outline">
+              My tickets
+            </ButtonLink>
+            <ButtonLink href="/" variant="ghost">
+              Find another event
+            </ButtonLink>
+          </div>
         </div>
-        <TicketCard booking={booking} />
-        <div className="mt-10 flex justify-center gap-3">
-          <ButtonLink href="/bookings" variant="outline">
-            My tickets
-          </ButtonLink>
-          <ButtonLink href="/" variant="ghost">
-            Find another event
-          </ButtonLink>
-        </div>
-      </div>
+      </FadeIn>
     );
   }
 
@@ -123,7 +131,7 @@ export default function BookingPage() {
       <div className="flex items-start justify-between gap-4">
         <div>
           <h2 className="font-display text-2xl font-bold">{booking.event.title}</h2>
-          <p className="mt-1 text-ink-soft">
+          <p className="mt-1 text-sm text-ink-soft tabular-nums">
             {formatDateTime(booking.event.startsAt)}, {booking.event.venue}
           </p>
         </div>
@@ -132,13 +140,13 @@ export default function BookingPage() {
       <dl className="mt-6 flex flex-col gap-2 border-t border-line pt-4">
         <div className="flex justify-between">
           <dt className="text-ink-soft">Seats</dt>
-          <dd className="font-semibold">{booking.seats.join(', ')}</dd>
+          <dd className="font-semibold tabular-nums">{booking.seats.join(', ')}</dd>
         </div>
         <div className="flex justify-between">
-          <dt className="text-ink-soft">
+          <dt className="text-ink-soft tabular-nums">
             {booking.seats.length} × {formatMoney(booking.unitPrice, booking.currency)}
           </dt>
-          <dd className="font-display text-xl font-bold">{formatMoney(booking.amount, booking.currency)}</dd>
+          <dd className="font-display text-xl font-bold tabular-nums">{formatMoney(booking.amount, booking.currency)}</dd>
         </div>
       </dl>
     </div>
@@ -147,17 +155,22 @@ export default function BookingPage() {
   if (booking.status !== 'PENDING') {
     const copy = OUTCOME_COPY[booking.status];
     return (
-      <div className="mx-auto max-w-xl py-6">
-        <h1 className="font-display text-4xl font-extrabold tracking-tight">{copy.title}</h1>
-        <p className="mt-3 text-ink-soft">{booking.failureReason && booking.status === 'FAILED' ? `${booking.failureReason}. ` : ''}{copy.body}</p>
-        <div className="mt-8">{summary}</div>
-        <div className="mt-8 flex gap-3">
-          <ButtonLink href={`/events/${booking.eventId}`}>Choose seats again</ButtonLink>
-          <ButtonLink href="/bookings" variant="ghost">
-            My tickets
-          </ButtonLink>
+      <FadeIn>
+        <div className="mx-auto max-w-xl py-6">
+          <h1 className="font-display text-4xl font-extrabold tracking-tight">{copy.title}</h1>
+          <p className="mt-3 text-ink-soft">
+            {booking.failureReason && booking.status === 'FAILED' ? `${booking.failureReason}. ` : ''}
+            {copy.body}
+          </p>
+          <div className="mt-8">{summary}</div>
+          <div className="mt-8 flex flex-wrap gap-3">
+            <ButtonLink href={`/events/${booking.eventId}`}>Choose seats again</ButtonLink>
+            <ButtonLink href="/bookings" variant="ghost">
+              My tickets
+            </ButtonLink>
+          </div>
         </div>
-      </div>
+      </FadeIn>
     );
   }
 
@@ -166,27 +179,46 @@ export default function BookingPage() {
     : 300;
 
   return (
-    <div className="py-2">
-      <Link href={`/events/${booking.eventId}`} className="text-sm font-semibold text-ink-soft hover:text-ink">
-        ← Back to the seat map
-      </Link>
-      <h1 className="mt-6 font-display text-4xl font-extrabold tracking-tight sm:text-5xl">Checkout</h1>
+    <FadeIn>
+      <div className="py-2">
+        <Link
+          href={`/events/${booking.eventId}`}
+          className="inline-flex items-center gap-1.5 text-sm font-semibold text-ink-soft transition-colors hover:text-ink focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-marigold"
+        >
+          <ArrowLeft size={16} weight="bold" aria-hidden="true" />
+          <span>Back to the seat map</span>
+        </Link>
+        <h1 className="mt-6 font-display text-4xl font-extrabold tracking-tight sm:text-5xl">Checkout</h1>
 
-      <div className="mt-8 grid gap-8 lg:grid-cols-[1fr_420px]">
-        <div className="flex flex-col gap-6">
-          <HoldTimer expiresAt={booking.holdExpiresAt} totalSeconds={holdSeconds} onExpire={handleExpire} />
-          {summary}
-          <Button variant="danger" className="self-start" loading={busy === 'release'} disabled={busy === 'pay' || holdEnded} onClick={release}>
-            Release these seats
-          </Button>
+        <div className="mt-8 grid gap-8 lg:grid-cols-[1fr_420px]">
+          <div className="flex flex-col gap-6">
+            <HoldTimer expiresAt={booking.holdExpiresAt} totalSeconds={holdSeconds} onExpire={handleExpire} />
+            {summary}
+            <Button
+              variant="danger"
+              className="self-start"
+              loading={busy === 'release'}
+              disabled={busy === 'pay' || holdEnded}
+              onClick={release}
+            >
+              Release these seats
+            </Button>
+          </div>
+          <section aria-labelledby="pay-heading" className="rounded-[18px] border border-line bg-card p-6 shadow-[0_12px_36px_-28px_rgba(22,33,62,0.28)]">
+            <h2 id="pay-heading" className="mb-5 font-display text-xl font-bold">
+              Payment details
+            </h2>
+            <PaymentForm
+              amount={booking.amount}
+              currency={booking.currency}
+              onPay={pay}
+              paying={busy === 'pay'}
+              disabled={holdEnded}
+              error={payError}
+            />
+          </section>
         </div>
-        <section aria-labelledby="pay-heading" className="rounded-[18px] border border-line bg-card p-6">
-          <h2 id="pay-heading" className="mb-5 font-display text-xl font-bold">
-            Payment details
-          </h2>
-          <PaymentForm amount={booking.amount} currency={booking.currency} onPay={pay} paying={busy === 'pay'} disabled={holdEnded} error={payError} />
-        </section>
       </div>
-    </div>
+    </FadeIn>
   );
 }

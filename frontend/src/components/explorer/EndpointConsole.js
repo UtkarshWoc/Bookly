@@ -100,7 +100,9 @@ export default function EndpointConsole({ endpoint, defaults, signedIn }) {
         </div>
         <p className="mt-2 text-ink-soft">{endpoint.description}</p>
         {endpoint.access !== 'public' && !signedIn && (
-          <p className="mt-2 text-sm text-marigold-deep">Sign in first — this route needs an active session cookie, otherwise nginx answers 401.</p>
+          <p className="mt-2 text-sm text-marigold-deep">
+            Sign in first: this route needs an active session cookie, otherwise nginx answers 401.
+          </p>
         )}
       </div>
 
@@ -110,6 +112,8 @@ export default function EndpointConsole({ endpoint, defaults, signedIn }) {
             <label key={p} className="text-sm font-semibold">
               :{p}
               <input
+                name={`param-${p}`}
+                spellCheck={false}
                 className={`${inputClasses} mt-1 font-mono text-sm`}
                 value={values[p] || ''}
                 onChange={(e) => setValues((v) => ({ ...v, [p]: e.target.value }))}
@@ -122,7 +126,14 @@ export default function EndpointConsole({ endpoint, defaults, signedIn }) {
       {endpoint.method === 'GET' && (
         <label className="text-sm font-semibold">
           Query string
-          <input className={`${inputClasses} mt-1 font-mono text-sm`} value={query} placeholder="key=value&other=value" onChange={(e) => setQuery(e.target.value)} />
+          <input
+            name="query"
+            spellCheck={false}
+            className={`${inputClasses} mt-1 font-mono text-sm`}
+            value={query}
+            placeholder="key=value&other=value"
+            onChange={(e) => setQuery(e.target.value)}
+          />
         </label>
       )}
 
@@ -144,7 +155,13 @@ export default function EndpointConsole({ endpoint, defaults, signedIn }) {
         <div className="text-sm">
           <span className="font-semibold">Idempotency-Key</span>
           <div className="mt-1 flex gap-2">
-            <input className={`${inputClasses} font-mono text-sm`} value={idemKey} onChange={(e) => setIdemKey(e.target.value)} />
+            <input
+              name="idempotencyKey"
+              spellCheck={false}
+              className={`${inputClasses} font-mono text-sm`}
+              value={idemKey}
+              onChange={(e) => setIdemKey(e.target.value)}
+            />
             <Button variant="outline" size="sm" className="h-11" onClick={() => setIdemKey(newIdempotencyKey('explorer'))}>
               New key
             </Button>
@@ -171,8 +188,10 @@ export default function EndpointConsole({ endpoint, defaults, signedIn }) {
       {response && (
         <div className="overflow-hidden rounded-xl border border-line">
           <div className="flex items-center gap-3 border-b border-line bg-paper px-4 py-2.5 text-sm">
-            <span className={`rounded-full px-2.5 py-0.5 font-bold ${statusTone(response.status)}`}>{response.status || 'Network error'}</span>
-            <span className="text-ink-soft">{response.ms} ms</span>
+            <span className={`rounded-full px-2.5 py-0.5 font-bold tabular-nums ${statusTone(response.status)}`}>
+              {response.status || 'Network error'}
+            </span>
+            <span className="text-ink-soft tabular-nums">{response.ms} ms</span>
           </div>
           {highlights.length > 0 && (
             <dl className="grid gap-x-6 gap-y-2 border-b border-line px-4 py-3 text-sm sm:grid-cols-2">

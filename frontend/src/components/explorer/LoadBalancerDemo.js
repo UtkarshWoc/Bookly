@@ -1,8 +1,11 @@
 'use client';
 
 import { useState } from 'react';
+import { motion } from 'motion/react';
+import { ArrowsClockwise } from '@phosphor-icons/react';
 import { rawRequest } from '@/lib/api/client';
 import Button from '@/components/ui/Button';
+import { EASE_OUT } from '@/components/motion/MotionPrimitives';
 
 const REQUESTS = 12;
 
@@ -31,18 +34,24 @@ export default function LoadBalancerDemo({ eventId }) {
         Sends {REQUESTS} requests through nginx and counts which booking-service replica answered each one.
       </p>
       <Button size="sm" variant="outline" className="mt-4" onClick={run} loading={running} disabled={!eventId}>
-        Send {REQUESTS} requests
+        <ArrowsClockwise size={14} weight="bold" aria-hidden="true" />
+        <span>Send {REQUESTS} requests</span>
       </Button>
       {tally && (
         <ul className="mt-4 flex flex-col gap-2">
           {Object.entries(tally).map(([replica, count]) => (
             <li key={replica} className="text-sm">
-              <div className="flex justify-between font-mono">
+              <div className="flex justify-between font-mono tabular-nums">
                 <span className="truncate">{replica}</span>
                 <span className="font-semibold">{count}</span>
               </div>
-              <div className="mt-1 h-2 rounded-full bg-paper">
-                <div className="h-full rounded-full bg-teal" style={{ width: `${(count / REQUESTS) * 100}%` }} />
+              <div className="mt-1 h-2 overflow-hidden rounded-full bg-paper">
+                <motion.div
+                  initial={{ scaleX: 0 }}
+                  animate={{ scaleX: count / REQUESTS }}
+                  transition={{ duration: 0.4, ease: EASE_OUT }}
+                  className="h-full w-full origin-left rounded-full bg-teal"
+                />
               </div>
             </li>
           ))}
