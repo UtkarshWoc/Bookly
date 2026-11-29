@@ -7,6 +7,7 @@ import { ArrowLeft, CheckCircle } from '@phosphor-icons/react';
 import { bookingsApi } from '@/lib/api/bookings.api';
 import { newIdempotencyKey } from '@/lib/api/client';
 import { formatDateTime, formatMoney } from '@/lib/format';
+import { useAuth } from '@/context/AuthContext';
 import { useRequireAuth } from '@/hooks/useRequireAuth';
 import { useToast } from '@/context/ToastContext';
 import HoldTimer from '@/components/booking/HoldTimer';
@@ -27,12 +28,34 @@ function announceChange() {
   window.dispatchEvent(new CustomEvent('bookly:bookings-changed'));
 }
 
+let razorpayLoader = null;
+function loadRazorpaySdk() {
+  if (typeof window === 'undefined') return Promise.reject(new Error('Window unavailable'));
+  if (window.Razorpay) return Promise.resolve(window.Razorpay);
+  if (!razorpayLoader) {
+    razorpayLoader = new Promise((resolve, reject) => {
+      const script = document.createElement('script');
+      script.src = 'https://checkout.razorpay.com/v1/checkout.js';
+      script.async = true;
+      script.onload = () => (window.Razorpay ? resolve(window.Razorpay) : reject(new Error('Razorpay failed to load')));
+      script.onerror = () => {
+        razorpayLoader = null;
+        reject(new Error('Could not load Razorpay checkout'));
+      };
+      document.body.appendChild(script);
+    });
+  }
+  return razorpayLoader;
+}
+
 export default function BookingPage() {
   const { id } = useParams();
+  const { user } = useAuth();
   const { allowed } = useRequireAuth();
   const { notify } = useToast();
 
   const [booking, setBooking] = useState(null);
+  const [paymentConfig, setPaymentConfig] = useState({ provider: 'mock', keyId: null });
   const [loadError, setLoadError] = useState(null);
   const [payError, setPayError] = useState(null);
   const [busy, setBusy] = useState(null);
@@ -56,10 +79,12 @@ export default function BookingPage() {
   }, [holdEnded, booking, load]);
 
   useEffect(() => {
-    if (allowed) load();
+    if (!allowed) return;
+    load();
+    bookingsApi.paymentConfig().then(setPaymentConfig).catch(() => {});
   }, [allowed, load]);
 
-  const pay = async (card) => {
+  const payWithMock = async (card) => {
     setBusy('pay');
     setPayError(null);
     try {
@@ -81,6 +106,65 @@ export default function BookingPage() {
       announceChange();
     }
   };
+
+  const payWithRazorpay = async () => {
+    setBusy('pay');
+    setPayError(null);
+    try {
+      const [{ order }, RazorpayCheckout] = await Promise.all([
+        bookingsApi.createRazorpayOrder(id, payKey),
+        loadRazorpaySdk(),
+      ]);
+
+      const rzp = new RazorpayCheckout({
+        key: order.keyId,
+        amount: order.amount,
+        currency: order.currency,
+        name: 'Bookly',
+        description: `${booking.event.title} (${booking.seats.join(', ')})`,
+        order_id: order.orderId,
+        prefill: user ? { name: user.name, email: user.email } : undefined,
+        notes: { bookingId: booking.id, eventId: booking.eventId },
+        theme: { color: '#16213E' },
+        modal: {
+          ondismiss: () => setBusy(null),
+        },
+        handler: async (response) => {
+          setBusy('pay');
+          try {
+            const { booking: b } = await bookingsApi.verifyRazorpayPayment(id, response, newIdempotencyKey('rzp'));
+            setBooking(b);
+            window.scrollTo({ top: 0, behavior: 'smooth' });
+            notify('Payment verified. Enjoy the show!', 'success');
+          } catch (err) {
+            if (err.details?.booking) setBooking(err.details.booking);
+            else load();
+            notify(err.message, 'error');
+          } finally {
+            setBusy(null);
+            setPayKey(newIdempotencyKey('pay'));
+            announceChange();
+          }
+        },
+      });
+
+      rzp.on('payment.failed', (res) => {
+        notify(res?.error?.description || 'Payment failed', 'error');
+        setBusy(null);
+        setPayKey(newIdempotencyKey('pay'));
+        load();
+      });
+
+      rzp.open();
+    } catch (err) {
+      if (err.details?.booking) setBooking(err.details.booking);
+      notify(err.message, 'error');
+      setBusy(null);
+      setPayKey(newIdempotencyKey('pay'));
+    }
+  };
+
+  const pay = (card) => (paymentConfig.provider === 'razorpay' ? payWithRazorpay() : payWithMock(card));
 
   const release = async () => {
     setBusy('release');
@@ -209,6 +293,7 @@ export default function BookingPage() {
               Payment details
             </h2>
             <PaymentForm
+              provider={paymentConfig.provider}
               amount={booking.amount}
               currency={booking.currency}
               onPay={pay}

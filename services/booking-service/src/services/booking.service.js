@@ -6,6 +6,7 @@ const Booking = require('../models/booking.model');
 const seatClient = require('../clients/seat.client');
 const eventClient = require('../clients/event.client');
 const paymentService = require('./payment.service');
+const razorpayClient = require('./razorpay.client');
 const publisher = require('./eventPublisher.service');
 const ApiError = require('../utils/ApiError');
 const logger = require('../utils/logger');
@@ -126,50 +127,60 @@ async function holdSeats(userId, { eventId: requestedId, seats }) {
   }
 }
 
-// Step 2: charge, then confirm (gRPC ConfirmSeats). Any failure releases the seats.
-async function pay(userId, bookingId, { cardNumber }) {
-  const booking = await findOwned(userId, bookingId);
-  if (booking.status !== 'PENDING') {
-    throw ApiError.conflict(`Booking is ${booking.status.toLowerCase()} and can no longer be paid`, {
-      booking: booking.toJSON(),
-    });
+async function withPaymentMutex(bookingId, fn) {
+  const key = `pay-mutex:${bookingId}`;
+  const token = crypto.randomUUID();
+  if (!(await redis.set(key, token, 'EX', 30, 'NX'))) {
+    throw ApiError.conflict('Payment for this booking is already in progress, please wait a moment');
   }
+  try {
+    return await fn();
+  } finally {
+    await redis.releaseIfOwner(key, token).catch(() => {});
+  }
+}
 
-  // A retry after a crash between capture and confirm must not charge twice.
-  if (booking.payment?.status !== 'CAPTURED') {
-    const payment = await paymentService.charge({ amount: booking.amount, currency: booking.currency, cardNumber });
-
-    if (!payment.approved) {
-      booking.status = 'FAILED';
-      booking.failureReason = payment.reason;
-      booking.payment = {
-        status: 'DECLINED', reference: payment.reference, cardLast4: payment.cardLast4,
-        failureReason: payment.reason, processedAt: new Date(),
-      };
-      await booking.save();
-      await releaseQuietly(booking);
-      await publisher.publish('booking.failed', booking.toJSON());
-      throw new ApiError(402, 'Payment declined — your seats have been released', { booking: booking.toJSON() });
+async function refundAndFailBooking(booking, reason, failedSeats) {
+  let refunded = false;
+  if (booking.payment?.provider === 'razorpay' && booking.payment?.reference) {
+    try {
+      const refund = await razorpayClient.refundPayment(booking.payment.reference, {
+        amountSubunits: razorpayClient.toSubunits(booking.amount),
+        notes: { bookingId: booking.id, reason },
+        idempotencyKey: `refund-${booking.id}`,
+      });
+      booking.payment.refundId = refund?.id;
+      booking.payment.status = 'REFUNDED';
+      refunded = true;
+    } catch (err) {
+      logger.error(`Auto-refund failed for booking ${booking.id} (${booking.payment.reference}): ${err.message}`);
+      booking.failureReason = `${reason} (automatic refund needs manual follow-up)`;
     }
-
-    booking.payment = {
-      status: 'CAPTURED', reference: payment.reference, cardLast4: payment.cardLast4, processedAt: new Date(),
-    };
-    await booking.save();
+  } else {
+    if (booking.payment) booking.payment.status = 'REFUNDED';
+    refunded = true;
   }
 
+  booking.status = 'FAILED';
+  if (!booking.failureReason || refunded) {
+    booking.failureReason = refunded ? `${reason} — payment refunded` : booking.failureReason;
+  }
+  await booking.save();
+  await releaseQuietly(booking);
+  await publisher.publish('booking.failed', booking.toJSON());
+  throw ApiError.conflict(booking.failureReason, { booking: booking.toJSON(), failedSeats });
+}
+
+async function confirmAndPublish(booking) {
   const confirm = await seatClient.confirmSeats({
-    eventId: booking.eventId, seatNos: booking.seats, userId, bookingId: booking.id,
+    eventId: booking.eventId,
+    seatNos: booking.seats,
+    userId: booking.userId,
+    bookingId: booking.id,
   });
 
   if (!confirm.success) {
-    booking.status = 'FAILED';
-    booking.failureReason = 'Seat hold expired before payment completed — payment refunded';
-    booking.payment.status = 'REFUNDED';
-    await booking.save();
-    await releaseQuietly(booking);
-    await publisher.publish('booking.failed', booking.toJSON());
-    throw ApiError.conflict(booking.failureReason, { booking: booking.toJSON(), failedSeats: confirm.failedSeats });
+    return refundAndFailBooking(booking, 'Seat hold expired before payment completed', confirm.failedSeats);
   }
 
   booking.status = 'CONFIRMED';
@@ -177,6 +188,287 @@ async function pay(userId, bookingId, { cardNumber }) {
   await booking.save();
   await publisher.publish('booking.confirmed', booking.toJSON());
   return booking.toJSON();
+}
+
+function getPaymentConfig() {
+  const provider = config.payment.provider;
+  return {
+    provider,
+    keyId: provider === 'razorpay' ? config.payment.razorpay.keyId : null,
+  };
+}
+
+// Step 2 (mock): charge, then confirm (gRPC ConfirmSeats). Any failure releases the seats.
+async function pay(userId, bookingId, { cardNumber }) {
+  if (config.payment.provider === 'razorpay') {
+    throw ApiError.badRequest('Card form payments are disabled when Razorpay is active');
+  }
+  return withPaymentMutex(bookingId, async () => {
+    const booking = await findOwned(userId, bookingId);
+    if (booking.status === 'CONFIRMED') return booking.toJSON();
+    if (booking.status !== 'PENDING') {
+      throw ApiError.conflict(`Booking is ${booking.status.toLowerCase()} and can no longer be paid`, {
+        booking: booking.toJSON(),
+      });
+    }
+
+    // A retry after a crash between capture and confirm must not charge twice.
+    if (booking.payment?.status !== 'CAPTURED') {
+      const payment = await paymentService.charge({ amount: booking.amount, currency: booking.currency, cardNumber });
+
+      if (!payment.approved) {
+        booking.status = 'FAILED';
+        booking.failureReason = payment.reason;
+        booking.payment = {
+          provider: 'mock',
+          status: 'DECLINED',
+          reference: payment.reference,
+          cardLast4: payment.cardLast4,
+          failureReason: payment.reason,
+          processedAt: new Date(),
+        };
+        await booking.save();
+        await releaseQuietly(booking);
+        await publisher.publish('booking.failed', booking.toJSON());
+        throw new ApiError(402, 'Payment declined — your seats have been released', { booking: booking.toJSON() });
+      }
+
+      booking.payment = {
+        provider: 'mock',
+        status: 'CAPTURED',
+        reference: payment.reference,
+        cardLast4: payment.cardLast4,
+        processedAt: new Date(),
+      };
+      await booking.save();
+    }
+
+    return confirmAndPublish(booking);
+  });
+}
+
+// Step 2a (Razorpay): create or reuse an order for an active seat hold.
+async function createRazorpayOrder(userId, bookingId) {
+  if (config.payment.provider !== 'razorpay') {
+    throw ApiError.badRequest('Razorpay is not enabled on this server');
+  }
+  return withPaymentMutex(bookingId, async () => {
+    const booking = await findOwned(userId, bookingId);
+    if (booking.status !== 'PENDING') {
+      throw ApiError.conflict(`Booking is ${booking.status.toLowerCase()} and can no longer be paid`, {
+        booking: booking.toJSON(),
+      });
+    }
+
+    const amountSubunits = razorpayClient.toSubunits(booking.amount);
+    if (booking.payment?.provider === 'razorpay' && booking.payment?.orderId && booking.payment?.status !== 'DECLINED') {
+      return {
+        orderId: booking.payment.orderId,
+        amount: amountSubunits,
+        currency: booking.currency,
+        keyId: config.payment.razorpay.keyId,
+        bookingId: booking.id,
+      };
+    }
+
+    const order = await razorpayClient.createOrder({
+      amountSubunits,
+      currency: booking.currency,
+      receipt: booking.id,
+      notes: {
+        bookingId: booking.id,
+        eventId: booking.eventId,
+        userId: booking.userId,
+      },
+    });
+
+    booking.payment = {
+      ...(booking.payment?.toObject ? booking.payment.toObject() : booking.payment),
+      provider: 'razorpay',
+      status: 'CREATED',
+      orderId: order.id,
+    };
+    await booking.save();
+
+    return {
+      orderId: order.id,
+      amount: order.amount,
+      currency: order.currency,
+      keyId: config.payment.razorpay.keyId,
+      bookingId: booking.id,
+    };
+  });
+}
+
+async function verifyAndCaptureRazorpayPayment(booking, { orderId, paymentId }) {
+  const payment = await razorpayClient.fetchPayment(paymentId);
+  if (payment.order_id && payment.order_id !== orderId) {
+    throw ApiError.badRequest('Razorpay payment does not match this order');
+  }
+  const expectedAmount = razorpayClient.toSubunits(booking.amount);
+  if (Number(payment.amount) !== expectedAmount) {
+    throw ApiError.badRequest('Razorpay payment amount mismatch');
+  }
+
+  let captured = payment;
+  if (payment.status === 'authorized') {
+    captured = await razorpayClient.capturePayment(paymentId, {
+      amountSubunits: expectedAmount,
+      currency: booking.currency,
+    });
+  }
+  if (captured.status !== 'captured') {
+    throw new ApiError(402, `Payment was not captured (status: ${captured.status})`);
+  }
+
+  booking.payment = {
+    provider: 'razorpay',
+    status: 'CAPTURED',
+    orderId,
+    reference: paymentId,
+    cardLast4: captured.card?.last4 || undefined,
+    processedAt: new Date(),
+  };
+  await booking.save();
+  return captured;
+}
+
+// Step 2b (Razorpay): verify HMAC signature from Checkout modal, capture if needed, and confirm seats.
+async function verifyRazorpayPayment(userId, bookingId, { razorpay_order_id: orderId, razorpay_payment_id: paymentId, razorpay_signature: signature }) {
+  if (config.payment.provider !== 'razorpay') {
+    throw ApiError.badRequest('Razorpay is not enabled on this server');
+  }
+  if (!razorpayClient.verifyCheckoutSignature({ orderId, paymentId, signature })) {
+    throw ApiError.badRequest('Invalid Razorpay payment signature');
+  }
+
+  return withPaymentMutex(bookingId, async () => {
+    const booking = await findOwned(userId, bookingId);
+    if (booking.status === 'CONFIRMED' && booking.payment?.reference === paymentId) {
+      return booking.toJSON();
+    }
+    if (booking.payment?.orderId && booking.payment.orderId !== orderId) {
+      throw ApiError.badRequest('Razorpay order ID does not match this booking');
+    }
+
+    if (booking.status !== 'PENDING') {
+      if (booking.status === 'EXPIRED' && booking.payment?.status !== 'CAPTURED') {
+        await verifyAndCaptureRazorpayPayment(booking, { orderId, paymentId });
+        return refundAndFailBooking(booking, 'Seat hold expired before payment completed', booking.seats);
+      }
+      throw ApiError.conflict(`Booking is ${booking.status.toLowerCase()} and can no longer be paid`, {
+        booking: booking.toJSON(),
+      });
+    }
+
+    if (booking.payment?.status !== 'CAPTURED') {
+      await verifyAndCaptureRazorpayPayment(booking, { orderId, paymentId });
+    }
+
+    return confirmAndPublish(booking);
+  });
+}
+
+async function handleRazorpayWebhook({ rawBody, signature, eventId }) {
+  if (!config.payment.razorpay.webhookSecret) {
+    throw new ApiError(503, 'Razorpay webhook secret is not configured');
+  }
+  if (!razorpayClient.verifyWebhookSignature({ rawBody, signature })) {
+    throw ApiError.unauthorized('Invalid Razorpay webhook signature');
+  }
+
+  if (eventId) {
+    const dedupKey = `webhook:rzp:${eventId}`;
+    const first = await redis.set(dedupKey, '1', 'EX', config.idempotencyTtlSeconds, 'NX');
+    if (!first) return { received: true, duplicate: true };
+  }
+
+  let payload;
+  try {
+    payload = JSON.parse(Buffer.isBuffer(rawBody) ? rawBody.toString('utf8') : String(rawBody));
+  } catch {
+    throw ApiError.badRequest('Webhook body is not valid JSON');
+  }
+
+  const eventName = payload?.event;
+  const paymentEntity = payload?.payload?.payment?.entity;
+  const orderEntity = payload?.payload?.order?.entity;
+  const orderId = orderEntity?.id || paymentEntity?.order_id;
+  const notedBookingId = paymentEntity?.notes?.bookingId || orderEntity?.notes?.bookingId;
+
+  let booking = null;
+  if (notedBookingId && isValidObjectId(notedBookingId)) {
+    booking = await Booking.findById(notedBookingId);
+  } else if (orderId) {
+    booking = await Booking.findOne({ 'payment.orderId': orderId });
+  }
+  if (!booking) return { received: true, ignored: true };
+
+  if (eventName === 'payment.captured' || eventName === 'order.paid') {
+    return withPaymentMutex(booking.id, async () => {
+      const fresh = await Booking.findById(booking.id);
+      if (!fresh) return { received: true, ignored: true };
+      if (fresh.status === 'CONFIRMED') return { received: true, status: 'confirmed' };
+
+      if (fresh.status !== 'PENDING' && fresh.status !== 'EXPIRED') {
+        return { received: true, status: fresh.status.toLowerCase() };
+      }
+
+      if (fresh.payment?.status !== 'CAPTURED') {
+        fresh.payment = {
+          provider: 'razorpay',
+          status: 'CAPTURED',
+          orderId: orderId || fresh.payment?.orderId,
+          reference: paymentEntity?.id || fresh.payment?.reference,
+          cardLast4: paymentEntity?.card?.last4 || undefined,
+          processedAt: new Date(),
+        };
+        await fresh.save();
+      }
+
+      if (fresh.status === 'EXPIRED' || fresh.holdExpiresAt <= new Date()) {
+        try {
+          await refundAndFailBooking(fresh, 'Seat hold expired before payment completed', fresh.seats);
+        } catch {
+          return { received: true, status: 'refunded' };
+        }
+      }
+
+      try {
+        await confirmAndPublish(fresh);
+        return { received: true, status: 'confirmed' };
+      } catch (err) {
+        if (err.status === 409) return { received: true, status: 'refunded' };
+        throw err;
+      }
+    });
+  }
+
+  if (eventName === 'payment.failed') {
+    return withPaymentMutex(booking.id, async () => {
+      const fresh = await Booking.findById(booking.id);
+      if (!fresh || fresh.status !== 'PENDING' || fresh.payment?.status === 'CAPTURED') {
+        return { received: true, ignored: true };
+      }
+      const reason = paymentEntity?.error_description || paymentEntity?.error_reason || 'Payment failed';
+      fresh.status = 'FAILED';
+      fresh.failureReason = reason;
+      fresh.payment = {
+        provider: 'razorpay',
+        status: 'DECLINED',
+        orderId: orderId || fresh.payment?.orderId,
+        reference: paymentEntity?.id,
+        failureReason: reason,
+        processedAt: new Date(),
+      };
+      await fresh.save();
+      await releaseQuietly(fresh);
+      await publisher.publish('booking.failed', fresh.toJSON());
+      return { received: true, status: 'failed' };
+    });
+  }
+
+  return { received: true, event: eventName };
 }
 
 async function cancel(userId, bookingId) {
@@ -238,6 +530,10 @@ function startExpirySweeper(intervalMs = 60_000) {
 module.exports = {
   createHold,
   pay,
+  getPaymentConfig,
+  createRazorpayOrder,
+  verifyRazorpayPayment,
+  handleRazorpayWebhook,
   cancel,
   getById,
   listForUser,

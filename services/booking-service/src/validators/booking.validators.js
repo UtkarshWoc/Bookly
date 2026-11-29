@@ -42,4 +42,10 @@ const payBookingSchema = z.object({
   cvc: z.string().trim().regex(/^\d{3,4}$/, 'CVC must be 3 or 4 digits'),
 });
 
-module.exports = { createBookingSchema, payBookingSchema };
+const verifyRazorpaySchema = z.object({
+  razorpay_order_id: z.string().trim().min(4, 'razorpay_order_id is required').max(120),
+  razorpay_payment_id: z.string().trim().min(4, 'razorpay_payment_id is required').max(120),
+  razorpay_signature: z.string().trim().regex(/^[a-f0-9]{64}$/i, 'razorpay_signature must be a valid hex HMAC'),
+});
+
+module.exports = { createBookingSchema, payBookingSchema, verifyRazorpaySchema };

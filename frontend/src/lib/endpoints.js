@@ -74,11 +74,25 @@ export const SERVICES = [
         description: 'Hold seats for 5 minutes (gRPC LockSeats). Send the same Idempotency-Key to retry safely.',
         body: { eventId: ':eventId', seats: ['A1', 'A2'] },
       },
+      { method: 'GET', path: '/bookings/payment-config', access: 'user', description: 'Active payment provider (mock or razorpay) and public keyId.' },
       { method: 'GET', path: '/bookings/:id', access: 'user', description: 'One of your bookings.' },
       {
         method: 'POST', path: '/bookings/:id/pay', access: 'user', idempotent: true,
-        description: 'Pay for a hold. Card 4000 0000 0000 0002 is declined and releases the seats.',
+        description: 'Pay for a hold (mock mode). Card 4000 0000 0000 0002 is declined and releases the seats.',
         body: { cardHolder: 'Ada Lovelace', cardNumber: '4242424242424242', expiry: '12/30', cvc: '123' },
+      },
+      {
+        method: 'POST', path: '/bookings/:id/razorpay/order', access: 'user', idempotent: true,
+        description: 'Create or reuse a Razorpay order for an unpaid seat hold (when PAYMENT_PROVIDER=razorpay).',
+      },
+      {
+        method: 'POST', path: '/bookings/:id/razorpay/verify', access: 'user', idempotent: true,
+        description: 'Verify Razorpay Checkout HMAC signature and confirm seats (refunds automatically if hold expired).',
+        body: { razorpay_order_id: 'order_...', razorpay_payment_id: 'pay_...', razorpay_signature: '<64-hex>' },
+      },
+      {
+        method: 'POST', path: '/webhooks/razorpay', access: 'public',
+        description: 'Razorpay webhook receiver verified via X-Razorpay-Signature HMAC-SHA256.',
       },
       {
         method: 'POST', path: '/bookings/:id/cancel', access: 'user', idempotent: true,

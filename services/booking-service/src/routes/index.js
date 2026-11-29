@@ -3,6 +3,8 @@ const mongoose = require('mongoose');
 const redis = require('../config/redis');
 const bookingRoutes = require('./booking.routes');
 const availabilityRoutes = require('./availability.routes');
+const controller = require('../controllers/booking.controller');
+const { requireGateway } = require('../middlewares/requireUser');
 
 const router = Router();
 
@@ -13,5 +15,6 @@ router.get('/health', (_req, res) => {
 
 router.use('/bookings', bookingRoutes);
 router.use('/availability', availabilityRoutes);
+router.post('/webhooks/razorpay', requireGateway, controller.razorpayWebhook);
 
 module.exports = router;

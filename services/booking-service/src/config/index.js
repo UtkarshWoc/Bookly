@@ -36,6 +36,25 @@ function resolveProtoPath() {
   return found;
 }
 
+const paymentProviderEnv = (process.env.PAYMENT_PROVIDER || 'auto').toLowerCase();
+const razorpayKeyId = (process.env.RAZORPAY_KEY_ID || '').trim();
+const razorpayKeySecret = (process.env.RAZORPAY_KEY_SECRET || '').trim();
+const razorpayWebhookSecret = (process.env.RAZORPAY_WEBHOOK_SECRET || '').trim();
+
+function resolvePaymentProvider() {
+  if (!['auto', 'mock', 'razorpay'].includes(paymentProviderEnv)) {
+    throw new Error(`Invalid PAYMENT_PROVIDER: ${paymentProviderEnv} (expected auto, mock, or razorpay)`);
+  }
+  const hasRazorpayKeys = Boolean(razorpayKeyId && razorpayKeySecret);
+  if (paymentProviderEnv === 'razorpay' && !hasRazorpayKeys) {
+    throw new Error('PAYMENT_PROVIDER=razorpay requires RAZORPAY_KEY_ID and RAZORPAY_KEY_SECRET');
+  }
+  if (paymentProviderEnv === 'mock') return 'mock';
+  return hasRazorpayKeys ? 'razorpay' : 'mock';
+}
+
+const activePaymentProvider = resolvePaymentProvider();
+
 module.exports = Object.freeze({
   serviceName: 'booking-service',
   env,
@@ -60,8 +79,17 @@ module.exports = Object.freeze({
   maxSeatsPerBooking: Number(process.env.MAX_SEATS_PER_BOOKING || 8),
   maxActiveHolds: Number(process.env.MAX_ACTIVE_HOLDS_PER_USER || 3),
   payment: {
+    provider: activePaymentProvider,
+    mode: paymentProviderEnv,
     latencyMs: Number(process.env.PAYMENT_LATENCY_MS || 700),
     declineCard: process.env.PAYMENT_DECLINE_CARD || '4000000000000002',
+    razorpay: {
+      keyId: razorpayKeyId,
+      keySecret: razorpayKeySecret,
+      webhookSecret: razorpayWebhookSecret,
+      apiBaseUrl: (process.env.RAZORPAY_API_BASE_URL || 'https://api.razorpay.com/v1').replace(/\/+$/, ''),
+      timeoutMs: Number(process.env.RAZORPAY_TIMEOUT_MS || 10000),
+    },
   },
   bookingEventsChannel: process.env.BOOKING_EVENTS_CHANNEL || 'bookly.bookings',
   bookingEventsStream: process.env.BOOKING_EVENTS_STREAM || 'bookly.bookings.stream',

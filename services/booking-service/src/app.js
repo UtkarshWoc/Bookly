@@ -10,6 +10,8 @@ const app = express();
 app.disable('x-powered-by');
 app.use(helmet());
 app.use(servedBy);
+// Keep raw JSON bytes for Razorpay HMAC-SHA256 webhook signature verification.
+app.use('/webhooks/razorpay', express.raw({ type: 'application/json', limit: '200kb' }));
 app.use(express.json({ limit: '100kb' }));
 morgan.token('req-id', (req) => req.get('x-request-id') || '-');
 app.use(morgan(':req-id :method :url :status :response-time ms', { skip: (req) => req.url === '/health' }));

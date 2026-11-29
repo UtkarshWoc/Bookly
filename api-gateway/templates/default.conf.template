@@ -173,6 +173,14 @@ server {
         proxy_pass http://booking_service/bookings;
     }
 
+    # Razorpay server-to-server webhook (HMAC-SHA256 verified by booking-service; no user JWT).
+    location = /api/webhooks/razorpay {
+        limit_except POST { deny all; }
+        limit_req zone=api_general burst=20 nodelay;
+        include /etc/nginx/snippets/proxy-common.conf;
+        proxy_pass http://booking_service/webhooks/razorpay;
+    }
+
     # Public, real-time seat map (REST facade over gRPC GetSeatMap). Never cached.
     location /api/availability/ {
         include /etc/nginx/snippets/cors-preflight.conf;

@@ -136,6 +136,14 @@ services:
         value: http://bookly-event-service:8002
       - key: BOOKING_EVENTS_STREAM
         value: bookly.bookings.stream
+      - key: PAYMENT_PROVIDER
+        value: auto
+      - key: RAZORPAY_KEY_ID
+        sync: false
+      - key: RAZORPAY_KEY_SECRET
+        sync: false
+      - key: RAZORPAY_WEBHOOK_SECRET
+        sync: false
       - key: INTERNAL_GATEWAY_SECRET
         sync: false
 

@@ -20,4 +20,10 @@ function requireUser(req, _res, next) {
   next();
 }
 
+function requireGateway(req, _res, next) {
+  if (!hasValidInternalSecret(req)) return next(ApiError.unauthorized('Gateway authentication required'));
+  next();
+}
+
 module.exports = requireUser;
+module.exports.requireGateway = requireGateway;

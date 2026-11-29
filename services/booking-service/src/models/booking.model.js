@@ -4,8 +4,11 @@ const STATUSES = ['PENDING', 'CONFIRMED', 'FAILED', 'CANCELLED', 'EXPIRED'];
 
 const paymentSchema = new Schema(
   {
-    status: { type: String, enum: ['CAPTURED', 'DECLINED', 'REFUNDED'] },
+    provider: { type: String, enum: ['mock', 'razorpay'] },
+    status: { type: String, enum: ['CREATED', 'CAPTURED', 'DECLINED', 'REFUNDED'] },
+    orderId: { type: String, index: true, sparse: true },
     reference: String,
+    refundId: String,
     cardLast4: String,
     failureReason: String,
     processedAt: Date,

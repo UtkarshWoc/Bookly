@@ -1,3 +1,4 @@
+const crypto = require('crypto');
 const { describe, it, beforeEach, after } = require('node:test');
 const assert = require('node:assert/strict');
 
@@ -57,10 +58,11 @@ require.cache[require.resolve('../src/config/eventRedis')] = {
 const idempotency = require('../src/middlewares/idempotency');
 const requireUser = require('../src/middlewares/requireUser');
 const bookingService = require('../src/services/booking.service');
+const razorpayClient = require('../src/services/razorpay.client');
 const Booking = require('../src/models/booking.model');
 const seatClient = require('../src/clients/seat.client');
 const eventClient = require('../src/clients/event.client');
-const { createBookingSchema, payBookingSchema } = require('../src/validators/booking.validators');
+const { createBookingSchema, payBookingSchema, verifyRazorpaySchema } = require('../src/validators/booking.validators');
 
 const EVENT_ID = '507f1f77bcf86cd799439011';
 const BOOKING_ID = '507f1f77bcf86cd799439022';
@@ -255,5 +257,193 @@ describe('booking.service', () => {
     } else {
       assert.equal(err, undefined);
     }
+  });
+});
+
+describe('razorpay integration', () => {
+  const config = require('../src/config');
+  let origProvider;
+  let origRazorpay;
+
+  function makePendingDoc(overrides = {}) {
+    return {
+      id: BOOKING_ID,
+      userId: 'u1',
+      eventId: EVENT_ID,
+      event: { title: 'Test Show', venue: 'Hall', city: 'Mumbai', category: 'Concert', startsAt: new Date() },
+      seats: ['A1', 'A2'],
+      unitPrice: 500,
+      amount: 1000,
+      currency: 'INR',
+      status: 'PENDING',
+      holdExpiresAt: new Date(Date.now() + 60_000),
+      async save() {},
+      toJSON() {
+        return {
+          id: this.id,
+          userId: this.userId,
+          eventId: this.eventId,
+          event: this.event,
+          seats: this.seats,
+          amount: this.amount,
+          currency: this.currency,
+          status: this.status,
+          failureReason: this.failureReason,
+          payment: this.payment,
+        };
+      },
+      ...overrides,
+    };
+  }
+
+  beforeEach(() => {
+    redisStore.clear();
+    published.length = 0;
+    origProvider = config.payment.provider;
+    origRazorpay = { ...config.payment.razorpay };
+    config.payment.provider = 'razorpay';
+    config.payment.razorpay.keyId = 'rzp_test_123456';
+    config.payment.razorpay.keySecret = 'secret_test_key_123';
+    config.payment.razorpay.webhookSecret = 'whsec_test_123';
+  });
+
+  after(() => {
+    config.payment.provider = origProvider;
+    Object.assign(config.payment.razorpay, origRazorpay);
+  });
+
+  it('validates verifyRazorpaySchema strictly', () => {
+    const validSig = 'a'.repeat(64);
+    assert.ok(verifyRazorpaySchema.safeParse({
+      razorpay_order_id: 'order_12345',
+      razorpay_payment_id: 'pay_12345',
+      razorpay_signature: validSig,
+    }).success);
+    assert.ok(!verifyRazorpaySchema.safeParse({
+      razorpay_order_id: 'order_12345',
+      razorpay_payment_id: 'pay_12345',
+      razorpay_signature: 'not-hex',
+    }).success);
+  });
+
+  it('verifies checkout and webhook HMAC signatures using timingSafeEqual', () => {
+    const orderId = 'order_abc';
+    const paymentId = 'pay_xyz';
+    const sig = crypto.createHmac('sha256', 'secret_test_key_123').update(`${orderId}|${paymentId}`).digest('hex');
+    assert.equal(razorpayClient.verifyCheckoutSignature({ orderId, paymentId, signature: sig }), true);
+    assert.equal(razorpayClient.verifyCheckoutSignature({ orderId, paymentId, signature: '0'.repeat(64) }), false);
+
+    const rawBody = Buffer.from(JSON.stringify({ event: 'order.paid' }), 'utf8');
+    const whSig = crypto.createHmac('sha256', 'whsec_test_123').update(rawBody).digest('hex');
+    assert.equal(razorpayClient.verifyWebhookSignature({ rawBody, signature: whSig }), true);
+    assert.equal(razorpayClient.verifyWebhookSignature({ rawBody: Buffer.from('{}'), signature: whSig }), false);
+  });
+
+  it('creates an order in subunits and reuses an existing open order', async (t) => {
+    const doc = makePendingDoc();
+    t.mock.method(Booking, 'findOne', async () => doc);
+    let createCalls = 0;
+    t.mock.method(razorpayClient, 'createOrder', async ({ amountSubunits, currency }) => {
+      createCalls += 1;
+      assert.equal(amountSubunits, 100000);
+      assert.equal(currency, 'INR');
+      return { id: 'order_rzp_001', amount: amountSubunits, currency };
+    });
+
+    const first = await bookingService.createRazorpayOrder('u1', BOOKING_ID);
+    assert.equal(first.orderId, 'order_rzp_001');
+    assert.equal(first.keyId, 'rzp_test_123456');
+
+    const second = await bookingService.createRazorpayOrder('u1', BOOKING_ID);
+    assert.equal(second.orderId, 'order_rzp_001');
+    assert.equal(createCalls, 1);
+  });
+
+  it('auto-refunds Razorpay payment when confirmSeats fails after hold expiry', async (t) => {
+    const doc = makePendingDoc({
+      payment: { provider: 'razorpay', status: 'CREATED', orderId: 'order_rzp_002' },
+    });
+    t.mock.method(Booking, 'findOne', async () => doc);
+    t.mock.method(razorpayClient, 'fetchPayment', async () => ({
+      id: 'pay_rzp_002',
+      order_id: 'order_rzp_002',
+      amount: 100000,
+      status: 'captured',
+    }));
+    t.mock.method(seatClient, 'confirmSeats', async () => ({ success: false, failedSeats: ['A1'] }));
+    let released = false;
+    t.mock.method(seatClient, 'releaseSeats', async () => {
+      released = true;
+      return { releasedCount: 2 };
+    });
+    let refundedId = null;
+    t.mock.method(razorpayClient, 'refundPayment', async (paymentId, opts) => {
+      refundedId = paymentId;
+      assert.equal(opts.amountSubunits, 100000);
+      return { id: 'rfnd_001' };
+    });
+
+    const signature = crypto
+      .createHmac('sha256', 'secret_test_key_123')
+      .update('order_rzp_002|pay_rzp_002')
+      .digest('hex');
+
+    await assert.rejects(
+      () =>
+        bookingService.verifyRazorpayPayment('u1', BOOKING_ID, {
+          razorpay_order_id: 'order_rzp_002',
+          razorpay_payment_id: 'pay_rzp_002',
+          razorpay_signature: signature,
+        }),
+      { status: 409 },
+    );
+
+    assert.equal(refundedId, 'pay_rzp_002');
+    assert.equal(doc.status, 'FAILED');
+    assert.equal(doc.payment.status, 'REFUNDED');
+    assert.equal(doc.payment.refundId, 'rfnd_001');
+    assert.equal(released, true);
+    assert.equal(published[0].msg.type, 'booking.failed');
+  });
+
+  it('confirms booking idempotently from signed Razorpay webhook order.paid', async (t) => {
+    const doc = makePendingDoc({
+      payment: { provider: 'razorpay', status: 'CREATED', orderId: 'order_rzp_003' },
+    });
+    t.mock.method(Booking, 'findById', async () => doc);
+    t.mock.method(seatClient, 'confirmSeats', async () => ({ success: true }));
+
+    const body = Buffer.from(
+      JSON.stringify({
+        event: 'order.paid',
+        payload: {
+          order: { entity: { id: 'order_rzp_003', notes: { bookingId: BOOKING_ID } } },
+          payment: { entity: { id: 'pay_rzp_003', order_id: 'order_rzp_003', notes: { bookingId: BOOKING_ID } } },
+        },
+      }),
+      'utf8',
+    );
+    const sig = crypto.createHmac('sha256', 'whsec_test_123').update(body).digest('hex');
+
+    const res1 = await bookingService.handleRazorpayWebhook({
+      rawBody: body,
+      signature: sig,
+      eventId: 'evt_rzp_1',
+    });
+    assert.deepEqual(res1, { received: true, status: 'confirmed' });
+    assert.equal(doc.status, 'CONFIRMED');
+    assert.equal(doc.payment.reference, 'pay_rzp_003');
+
+    const dup = await bookingService.handleRazorpayWebhook({
+      rawBody: body,
+      signature: sig,
+      eventId: 'evt_rzp_1',
+    });
+    assert.deepEqual(dup, { received: true, duplicate: true });
+
+    await assert.rejects(
+      () => bookingService.handleRazorpayWebhook({ rawBody: body, signature: '0'.repeat(64), eventId: 'evt_rzp_2' }),
+      { status: 401 },
+    );
   });
 });
