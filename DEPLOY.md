@@ -12,6 +12,14 @@ Bookly consists of an nginx API gateway, five backend microservices (four REST, 
 - **All backend services, Redis, and MongoDB reside on the internal private Docker network** (`bookly`). They must never be published directly to public interfaces.
 - The dev-only gRPC proxy (`127.0.0.1:9090`) binds to the loopback interface by default and can be disabled or omitted in production.
 
+### Lowest-cost AWS option
+
+For a small demo or portfolio deployment, use the committed [single-EC2 bootstrap](aws/ec2/bootstrap.sh). It runs the
+existing Compose stack on one `t3.small` Ubuntu host with one booking replica, local MongoDB/Redis volumes, and only
+ports `80`/`443` exposed. This avoids the ongoing cost of ECS/Fargate tasks, a Kubernetes control plane, a load
+balancer, and separately managed databases. It generates `JWT_SECRET` and `INTERNAL_GATEWAY_SECRET` on the host; do
+not commit either value.
+
 ---
 
 ## 2. Required Environment Variables
