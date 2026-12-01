@@ -6,21 +6,40 @@
 
 ---
 
+## Current status
+
+This is the current repository and deployment snapshot as of **2026-12-01**.
+
+| Area | Status |
+| --- | --- |
+| Codebase | Microservices monorepo on the `main` branch with Docker Compose, Kubernetes manifests, CI, smoke tests and a Next.js frontend. |
+| Live frontend | [https://bookly-drab.vercel.app](https://bookly-drab.vercel.app) on Vercel, rooted at `frontend/`. |
+| Live backend | Low-cost AWS EC2 deployment at `18.206.171.248`, running the Compose stack behind the nginx `api-gateway`. |
+| Public API | `http://18.206.171.248/api/...`; the Vercel app proxies its same-origin `/api/*` requests to this gateway. |
+| Runtime footprint | One `t3.small` EC2 instance, one booking replica, local Docker MongoDB and Redis; this is intentionally a low-cost, single-host deployment. |
+| High availability | Not enabled: there is currently no AWS API Gateway, Application Load Balancer, target group, Auto Scaling Group or per-service compute. |
+| MongoDB Atlas | Supported by setting `MONGO_URI`, but the EC2 Atlas cutover is not verified in this snapshot. The deployed bootstrap path currently provisions local MongoDB. |
+| Payments | Mock payments are available by default; the AWS deployment was configured for Razorpay test mode. Never commit payment keys or webhook secrets. |
+| Google authentication | Not implemented; the current authentication flow is email/password plus JWT-backed sessions. |
+
+The deployed AWS host is ephemeral because it does not use an Elastic IP. If the instance is stopped and started, update the frontend gateway environment variable and any DNS or allowlists that reference its public IP.
+
 ## Table of contents
 
-1. [Quick start](#quick-start)
-2. [Architecture](#architecture)
-3. [The services](#the-services)
-4. [Where each technology is used](#where-each-technology-is-used)
-5. [Booking a seat, step by step](#booking-a-seat-step-by-step)
-6. [API reference](#api-reference)
-7. [Project structure](#project-structure)
-8. [Configuration (`.env`)](#configuration-env)
-9. [Testing](#testing)
-10. [Local development without Docker](#local-development-without-docker)
-11. [Deployment](#deployment)
-12. [Design decisions and trade-offs](#design-decisions-and-trade-offs)
-13. [Troubleshooting](#troubleshooting)
+1. [Current status](#current-status)
+2. [Quick start](#quick-start)
+3. [Architecture](#architecture)
+4. [The services](#the-services)
+5. [Where each technology is used](#where-each-technology-is-used)
+6. [Booking a seat, step by step](#booking-a-seat-step-by-step)
+7. [API reference](#api-reference)
+8. [Project structure](#project-structure)
+9. [Configuration (`.env`)](#configuration-env)
+10. [Testing](#testing)
+11. [Local development without Docker](#local-development-without-docker)
+12. [Deployment](#deployment)
+13. [Design decisions and trade-offs](#design-decisions-and-trade-offs)
+14. [Troubleshooting](#troubleshooting)
 
 ---
 
@@ -44,7 +63,7 @@ docker compose up -d --build  # first build takes a few minutes
 
 **Demo accounts and cards**
 
-These credentials and test cards are documented development defaults. `ADMIN_PASSWORD` and `JWT_SECRET` must be changed before running anywhere other than a local development machine.
+These credentials and test cards are documented development defaults. `ADMIN_PASSWORD` and `JWT_SECRET` must be changed before running anywhere other than a local development machine. The bootstrap admin password is only applied when the account is created; changing `ADMIN_PASSWORD` later does not automatically change an existing account.
 
 | | |
 | --- | --- |
@@ -52,7 +71,13 @@ These credentials and test cards are documented development defaults. `ADMIN_PAS
 | Card that succeeds | `4242 4242 4242 4242`, any future expiry, any CVC |
 | Card that is declined | `4000 0000 0000 0002` |
 
-Eight sample events are seeded automatically (`SEED_EVENTS=true`).
+Eight sample events are seeded automatically (`SEED_EVENTS=true`). For a production catalog, set `SEED_EVENTS=false` after the initial demo data has been created.
+
+The payment provider is selected by `PAYMENT_PROVIDER`:
+
+- `mock` uses the documented test cards and is the default when Razorpay credentials are absent.
+- `razorpay` uses Razorpay Checkout and requires `RAZORPAY_KEY_ID`, `RAZORPAY_KEY_SECRET` and `RAZORPAY_WEBHOOK_SECRET`.
+- `auto` selects Razorpay when both Razorpay API credentials are present, otherwise it falls back to mock payments.
 
 ---
 
@@ -106,7 +131,7 @@ flowchart TB
 | **auth-service** | REST | Register, login, issue JWTs, `/verify` for nginx, logout via a token blacklist, bootstrap admin | Mongo `bookly_auth` + Redis db0 |
 | **event-service** | REST | Event catalog (list, search, filter, detail), admin create/update/delete, seed data | Mongo `bookly_events` + Redis db1 cache |
 | **seat-service** | **gRPC only** | Lock, confirm and release seats; seat map. Not reachable from outside | Redis db2 locks + Mongo `bookly_seats` (sold seats) |
-| **booking-service** ×2 | REST | Orchestrates hold → pay → confirm, calls seat-service over gRPC, mock payment, compensation, idempotency | Mongo `bookly_bookings` + Redis db3 |
+| **booking-service** ×2 by default | REST | Orchestrates hold → pay → confirm, calls seat-service over gRPC, supports mock or Razorpay payment, compensation, idempotency | Mongo `bookly_bookings` + Redis db3 |
 | **notification-service** | REST + Pub/Sub | Subscribes to `booking.*` events, stores in-app notifications, logs simulated emails | Mongo `bookly_notifications` |
 | **frontend** | HTTP | Next.js app: events, seat map, checkout, tickets, admin, API explorer | — |
 
@@ -215,7 +240,7 @@ If the user never pays, nothing needs cleaning up. The Redis lock expires after 
 
 ## API reference
 
-All routes are relative to `http://localhost:8080/api`. Access levels:
+All routes are relative to `http://localhost:8080/api` locally. In the current deployment, use the Vercel origin (`https://bookly-drab.vercel.app/api`) for browser requests or the EC2 gateway (`http://18.206.171.248/api`) for direct smoke tests. Access levels:
 
 - **Public:** no token needed.
 - **User:** `Authorization: Bearer <jwt>`, verified by nginx.
@@ -250,9 +275,12 @@ The **API explorer** at `/explorer` lets you call each of these from the browser
 | --- | --- | --- | --- | --- |
 | GET | `/availability/:eventId` | Public | 200 | `{ eventId, lockedSeats, bookedSeats, lockTtlSeconds }`, never cached |
 | GET | `/bookings` | User | 200 | Your bookings: `{ data }` |
+| GET | `/bookings/payment-config` | User | 200 | Active checkout provider and, for Razorpay, the public key ID |
 | POST | `/bookings` | User | 201 | Hold seats: `{ eventId, seats: ["A1","A2"] }` → `PENDING`. Supports `Idempotency-Key` |
 | GET | `/bookings/:id` | User | 200 | One booking: `{ booking }` (only your own, 404 otherwise) |
 | POST | `/bookings/:id/pay` | User | 200 / 402 | `{ cardHolder, cardNumber, expiry: "MM/YY", cvc }` → `CONFIRMED`, or 402 if declined. Supports `Idempotency-Key` |
+| POST | `/bookings/:id/razorpay/order` | User | 200 | Create a Razorpay order for a pending booking. Supports `Idempotency-Key` |
+| POST | `/bookings/:id/razorpay/verify` | User | 200 | Verify and capture a Razorpay Checkout payment. Supports `Idempotency-Key` |
 | POST | `/bookings/:id/cancel` | User | 200 | Release a pending hold: `{ booking }`. Supports `Idempotency-Key` |
 
 ### notification-service
@@ -268,6 +296,7 @@ The **API explorer** at `/explorer` lets you call each of these from the browser
 | Method | Path | Access | Status | Description |
 | --- | --- | --- | --- | --- |
 | GET | `/health` | Public | 200 | Gateway liveness probe: `{"service":"api-gateway","status":"ok"}` |
+| POST | `/webhooks/razorpay` | Razorpay | 200 | Server-to-server webhook; booking-service verifies `X-Razorpay-Signature` with `RAZORPAY_WEBHOOK_SECRET` |
 
 ### Errors
 
@@ -362,6 +391,11 @@ There is **one** `.env` at the repository root. Docker Compose reads it for `${V
 | General | `NODE_ENV` | `production` | Node environment |
 | General | `LOG_LEVEL` | `info` | Logger verbosity |
 | Gateway | `GATEWAY_PORT` | `8080` | Host port mapped to nginx port 80 |
+| Gateway | `GATEWAY_HTTPS_PORT` | `8443` | Host port mapped to nginx TLS port 443 |
+| Gateway | `TLS_CERT_PATH` | `/etc/nginx/certs/tls.crt` | Certificate path inside the gateway container |
+| Gateway | `TLS_KEY_PATH` | `/etc/nginx/certs/tls.key` | Private-key path inside the gateway container |
+| Gateway | `INTERNAL_GATEWAY_SECRET` | — | Shared secret proving internal service calls came through nginx; generated by the AWS bootstrap |
+| Gateway | `CORS_ORIGIN` | empty | Optional exact browser origin for CORS; do not use `*` with credentials |
 | Gateway | `GRPC_GATEWAY_HOST` | `127.0.0.1` | Loopback host bind for dev gRPC proxy |
 | Gateway | `GRPC_GATEWAY_PORT` | `9090` | Dev gRPC proxy port |
 | Gateway | `LOGIN_RATE_LIMIT` | `5r/m` | IP rate limit for /auth/login and /auth/register |
@@ -401,12 +435,20 @@ There is **one** `.env` at the repository root. Docker Compose reads it for `${V
 | booking-service | `IDEMPOTENCY_TTL_SECONDS` | `86400` | Expiration for idempotency records |
 | booking-service | `MAX_SEATS_PER_BOOKING` | `8` | Max seats allowed per single booking |
 | booking-service | `MAX_ACTIVE_HOLDS_PER_USER` | `3` | Max active unpaid holds per user |
+| booking-service | `PAYMENT_PROVIDER` | `auto` | `mock`, `razorpay`, or `auto` provider selection |
+| booking-service | `RAZORPAY_KEY_ID` | empty | Razorpay public/test key ID; never commit it |
+| booking-service | `RAZORPAY_KEY_SECRET` | empty | Razorpay server-side API secret; never expose to the frontend |
+| booking-service | `RAZORPAY_WEBHOOK_SECRET` | empty | HMAC secret used to verify Razorpay webhooks |
 | booking-service | `PAYMENT_LATENCY_MS` | `700` | Simulated payment processing latency |
 | booking-service | `PAYMENT_DECLINE_CARD` | `4000000000000002` | Card number that simulates a decline |
 | notification-service | `NOTIFICATION_SERVICE_PORT` | `8004` | Service port |
 | notification-service | `NOTIFICATION_DB_NAME` | `bookly_notifications` | Logical MongoDB database name |
 | notification-service | `NOTIFICATION_REDIS_URL` | `redis://redis:6379/4` | Redis database 4 (subscriber) |
+| notification-service | `NOTIFICATION_CONSUMER_GROUP` | `notification-workers` | Redis Streams consumer group |
+| notification-service | `NOTIFICATION_CLAIM_IDLE_MS` | `30000` | Idle time before a pending stream message can be reclaimed |
 | Event bus | `BOOKING_EVENTS_CHANNEL` | `bookly.bookings` | Redis Pub/Sub topic for domain events |
+| Event bus | `BOOKING_EVENTS_STREAM` | `bookly.bookings.stream` | Redis Streams event log |
+| Event bus | `BOOKING_EVENTS_REDIS_URL` | `redis://redis:6379/4` | Redis connection used for booking events |
 | frontend | `FRONTEND_PORT` | `3000` | Next.js server port |
 | frontend | `API_GATEWAY_URL` | `http://localhost:8080` | Dev proxy target used by npm run dev |
 | frontend | `NEXT_PUBLIC_API_URL` | `/api` | Browser-facing API base path |
@@ -513,7 +555,47 @@ The gateway's features (`auth_request`, caching, rate limits) only exist in ngin
 
 ## Deployment
 
-For a production deployment checklist and runbook (including **Vercel + Render** via [`render.yaml`](render.yaml) and [`frontend/vercel.json`](frontend/vercel.json)), see [`DEPLOY.md`](DEPLOY.md). Kubernetes manifests live in [`k8s/`](k8s/README.md) (`kubectl apply -k k8s/`).
+The repository supports three deployment paths. The current live deployment is the low-cost AWS path; the Vercel + Render and Kubernetes paths remain documented alternatives.
+
+### Current deployment: Vercel + one AWS EC2 host
+
+```mermaid
+flowchart LR
+    U[Browser] --> V[Vercel frontend<br/>bookly-drab.vercel.app]
+    V -->|same-origin /api rewrite| G[EC2 public IP<br/>nginx api-gateway]
+    G --> A[auth-service]
+    G --> E[event-service]
+    G --> B[booking-service]
+    G --> N[notification-service]
+    B --> S[seat-service<br/>internal gRPC]
+    A & E & S & B & N --> R[(Redis container)]
+    A & E & S & B & N --> M[(MongoDB container<br/>current bootstrap path)]
+```
+
+The host is `bookly-low-cost` (`t3.small`, 20 GiB gp3) in `us-east-1`. Docker Compose runs the gateway, frontend and five backend services on one private Docker network. Only ports 80 and 443 are intended to be public; the gRPC proxy is loopback-only. The AWS bootstrap sets `BOOKING_REPLICAS=1` to fit the small instance, even though the Compose default is two replicas.
+
+The current public entry points are:
+
+| Entry point | Purpose |
+| --- | --- |
+| [Vercel frontend](https://bookly-drab.vercel.app) | Recommended browser URL |
+| `http://18.206.171.248/api/health` | Direct backend health check |
+| `http://18.206.171.248/api/...` | Direct backend API through nginx |
+| `https://18.206.171.248` | EC2 gateway TLS listener; the bootstrap certificate is self-signed until a trusted domain certificate is installed |
+
+To inspect the service fleet on the host:
+
+```bash
+cd /opt/bookly
+docker compose ps
+docker compose logs --tail=100 api-gateway auth-service event-service seat-service booking-service notification-service
+```
+
+There is currently no AWS API Gateway service, Application Load Balancer, target group, Auto Scaling Group or per-service load balancer. Nginx is the application gateway and its internal Compose upstream provides the only booking-service load balancing. A highly available deployment would move these containers to ECS/Fargate or an EC2 Auto Scaling Group behind an ALB and move MongoDB/Redis to managed services; that is a separate cost and architecture decision.
+
+MongoDB Atlas is supported by replacing the backend-only `MONGO_URI` in `/opt/bookly/.env` and recreating the Mongo-dependent services. Do not put that URI in Git or Vercel. The Atlas cutover is not claimed here until the service environment and Mongo-backed health checks have been verified.
+
+For the AWS bootstrap and low-cost runbook, see [`aws/ec2/README.md`](aws/ec2/README.md), [`aws/ec2/bootstrap.sh`](aws/ec2/bootstrap.sh) and [`DEPLOY.md`](DEPLOY.md). Kubernetes manifests live in [`k8s/`](k8s/README.md) (`kubectl apply -k k8s/`).
 
 ### Production prerequisites
 
@@ -558,8 +640,11 @@ The rough edges show up too: browsers can't speak raw gRPC, so seat availability
 - **Kubernetes:** Complete Kustomize manifests in `k8s/` with health probes, HPA, Ingress TLS, and `NetworkPolicy` isolation.
 
 **Known limitations (it's a learning project):**
-- Payments are mocked.
+- The active low-cost AWS deployment is single-host and has no automatic failover or autoscaling.
+- The EC2 deployment currently uses local Docker MongoDB/Redis until an Atlas/managed-Redis cutover is completed and verified.
+- Payments support mock and Razorpay test mode; live payment operations still require production credentials, webhook configuration and operational monitoring.
 - No mTLS between internal services inside the private network.
+- Google/OAuth login is not implemented in the current codebase.
 
 ---
 
